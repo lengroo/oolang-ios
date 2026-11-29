@@ -57,10 +57,10 @@ final class TiebaClient {
     /// Posts one protobuf request: the fields first, then the encoded message named "data".
     @discardableResult
     func postProtobuf(_ profile: TiebaProfile, path: String, message: [UInt8], fields: [(String, String)] = []) async throws -> [UInt8] {
-        let body = MultipartBody(fields: fields, fileField: "data", file: message).encoded()
+        let body = MultipartBody(fields: fields, fileField: "data", file: message)
         var request = self.request(profile, path: path, method: "POST")
         request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
+        request.httpBody = body.encoded()
         let (data, response) = try await session.data(for: request)
         try checkStatus(response)
         let bytes = [UInt8](data)
