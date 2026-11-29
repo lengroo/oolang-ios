@@ -8,7 +8,7 @@ on:
 jobs:
   build-unsigned-ipa:
     # Xcode only exists on Apple's runners: the iPhone build is made here, not on a Linux host.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
