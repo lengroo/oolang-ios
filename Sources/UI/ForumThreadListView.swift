@@ -1,0 +1,188 @@
+import SwiftUI
+
+/// One forum's threads: c/f/frs/page, paged the way the Android list pages it.
+struct ForumThreadListView: View {
+    let forumName: String
+
+    @State private var forum: ForumDetail?
+    @State private var threads: [ThreadSummary] = []
+    @State private var page = 0
+    @State private var hasMore = true
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var sortType = 0
+
+    var body: some View {
+        List {
+            if let forum {
+                Section {
+                    ForumHeaderView(forum: forum)
+                        .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                }
+            }
+
+            if let errorMessage {
+                Section {
+                    ErrorBanner(message: errorMessage) {
+                        Task { await reload() }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+
+            Section {
+                if threads.isEmpty && isLoading {
+                    LoadingRow()
+                }
+                ForEach(threads) { thread in
+                    NavigationLink {
+                        ThreadDetailView(thread: thread, forumName: forumName)
+                    } label: {
+                        ThreadRowView(thread: thread)
+                    }
+                    .task {
+                        if thread.id == threads.last?.id { await loadMore() }
+                    }
+                }
+                if hasMore && !threads.isEmpty {
+                    if isLoading {
+                        LoadingRow()
+                    } else {
+                        Button("加载更多") { Task { await loadMore() } }
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(forumName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("排序", selection: $sortType) {
+                        Text("按回复时间").tag(0)
+                        Text("按发帖时间").tag(1)
+                        Text("按热度").tag(2)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+            }
+        }
+        .refreshable { await reload() }
+        .task { await reload() }
+        .onChange(of: sortType) { _ in
+            Task { await reload() }
+        }
+    }
+
+    private func reload() async {
+        page = 0
+        threads = []
+        hasMore = true
+        await loadMore()
+    }
+
+    private func loadMore() async {
+        guard !isLoading, hasMore else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let next = page + 1
+            let result = try await OolongAPI.shared.forumPage(
+                forumName: forumName,
+                page: next,
+                sortType: sortType,
+                loadType: next == 1 ? 1 : 3
+            )
+            if let detail = result.forum, detail.id != 0 { forum = detail }
+            let fresh = result.threads.filter { thread in
+                !threads.contains { $0.id == thread.id }
+            }
+            threads.append(contentsOf: fresh)
+            page = next
+            hasMore = result.page.hasMore && !fresh.isEmpty
+        } catch {
+            errorMessage = error.localizedDescription
+            hasMore = false
+        }
+    }
+}
+
+/// The forum's own header: avatar, name, member and thread counts, the level the account is at.
+struct ForumHeaderView: View {
+    let forum: ForumDetail
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AvatarView(url: forum.avatarURL, name: forum.name, size: 52)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(forum.name).font(.title3.weight(.semibold))
+                if !forum.slogan.isEmpty {
+                    Text(forum.slogan)
+                        .font(.caption)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 10) {
+                    Text("关注 \(forum.memberNum.abbreviated)")
+                    Text("帖子 \(forum.postNum.abbreviated)")
+                    if forum.userLevel > 0 {
+                        Text("等级 \(forum.userLevel)")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(OolongTheme.secondaryText)
+            }
+            Spacer()
+        }
+    }
+}
+
+/// One thread in the list: title, preview, author, counts.
+struct ThreadRowView: View {
+    let thread: ThreadSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                if thread.isTop { TagBadge(text: "置顶") }
+                if thread.isGood { TagBadge(text: "精品", tint: .orange) }
+                Text(thread.title.isEmpty ? "（无标题）" : thread.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+            }
+
+            if !thread.previewText.isEmpty {
+                Text(thread.previewText)
+                    .font(.footnote)
+                    .foregroundStyle(OolongTheme.secondaryText)
+                    .lineLimit(3)
+            }
+
+            if let image = thread.previewImages.first {
+                ContentImageView(content: image)
+                    .padding(.top, 2)
+            }
+
+            HStack(spacing: 8) {
+                if let author = thread.author {
+                    Text(author.displayName)
+                    Text("·").foregroundStyle(OolongTheme.secondaryText)
+                }
+                Text(thread.createdDate.relativeDescription)
+                Spacer()
+                Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
+                if thread.agreeNum > 0 {
+                    Label(thread.agreeNum.abbreviated, systemImage: "hand.thumbsup")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
+        }
+        .padding(.vertical, 4)
+    }
+}
