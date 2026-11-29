@@ -87,6 +87,8 @@ struct ThreadSummary: Identifiable, Hashable {
     let abstracts: [RichContent]
     let forumId: Int64
     let forumName: String
+    /// The thread's video, when it has one.
+    var video: TiebaVideo? = nil
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
     /// The thread's preview text: the abstracts' text and pictures, in order.
@@ -108,6 +110,8 @@ struct PostModel: Identifiable, Hashable {
     let subPostNumber: Int
     let subPosts: [SubPostModel]
     let threadId: Int64
+    /// The video in this post, when it has one.
+    var video: TiebaVideo? = nil
 
     var text: String {
         contents.map { $0.type == 3 ? "" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -205,6 +209,32 @@ struct HotTopic: Identifiable, Hashable {
     let picture: String
 
     var pictureURL: URL? { picture.isEmpty ? nil : URL(string: picture) }
+}
+
+
+/// A video attached to a thread or a post, from tieba.VideoInfo.
+struct TiebaVideo: Hashable, Identifiable {
+    var id: String { url }
+    let url: String
+    let duration: Int
+    let width: Int
+    let height: Int
+    let thumbnail: String
+    let thumbnailWidth: Int
+    let thumbnailHeight: Int
+
+    var thumbnailURL: URL? { thumbnail.isEmpty ? nil : URL(string: thumbnail) }
+    var playURL: URL? { url.isEmpty ? nil : URL(string: url) }
+    var aspect: Double {
+        guard width > 0, height > 0 else { return 16.0 / 9.0 }
+        return Double(width) / Double(height)
+    }
+    var durationText: String {
+        guard duration > 0 else { return "" }
+        let minutes = duration / 60
+        let seconds = duration % 60
+        return String(format: "%d:%02d", minutes, seconds)
+    }
 }
 
 /// What came back from posting a reply.

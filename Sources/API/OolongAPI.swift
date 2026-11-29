@@ -22,6 +22,12 @@ final class OolongAPI {
     /// @param sortType 0 reply time, 1 newest, 2 hottest
     /// @param loadType 1 for the first page, 2 for a refresh, 3 for loading more
     func forumPage(forumName: String, page: Int, sortType: Int = 0, loadType: Int = 1) async throws -> ForumPage {
+        let cacheKey = CacheKey.threads(forum: forumName, page: page, sort: sortType, onlyAuthor: false)
+        if let cached = CacheStore.shared.loadFresh(cacheKey) {
+            let page = PbDecode.forumPage([UInt8](cached))
+            if !page.threads.isEmpty { return page }
+        }
+
         pageRequests += 1
         let encodedName = KwEncoder.encode(forumName)
         let device = params.deviceIdentity
@@ -87,7 +93,13 @@ final class OolongAPI {
         request.message(1, data.data)
 
         let bytes = try await client.postProtobuf(.proto, path: "c/f/frs/page?cmd=301001&format=protobuf", message: request.data, fields: params.stokenField())
-        return PbDecode.forumPage(bytes)
+        let page = PbDecode.forumPage(bytes)
+        // Only a page with threads is worth keeping; an empty or refused answer would be shown
+        // again on the next launch otherwise.
+        if !page.threads.isEmpty {
+            CacheStore.shared.store(Data(bytes), for: cacheKey)
+        }
+        return page
     }
 
     private func adParam(loadCount: Int32, refreshCount: Int32) -> [UInt8] {
@@ -111,6 +123,12 @@ final class OolongAPI {
         sortType: Int = 0,
         lastPostId: Int64 = 0
     ) async throws -> ThreadPage {
+        let cacheKey = CacheKey.posts(thread: threadId, page: page, sort: sortType, onlyAuthor: seeLz)
+        if let cached = CacheStore.shared.loadFresh(cacheKey) {
+            let page = PbDecode.threadPage([UInt8](cached))
+            if !page.posts.isEmpty { return page }
+        }
+
         let device = params.deviceIdentity
         var request = ProtoWriter()
         var data = ProtoWriter()
@@ -162,7 +180,11 @@ final class OolongAPI {
         request.message(1, data.data)
 
         let bytes = try await client.postProtobuf(.proto, path: "c/f/pb/page?cmd=302001&format=protobuf", message: request.data, fields: params.stokenField())
-        return PbDecode.threadPage(bytes)
+        let page = PbDecode.threadPage(bytes)
+        if !page.posts.isEmpty {
+            CacheStore.shared.store(Data(bytes), for: cacheKey)
+        }
+        return page
     }
 
     /// c/f/pb/floor?cmd=302002&format=protobuf — the replies inside one post.

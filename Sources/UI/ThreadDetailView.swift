@@ -8,6 +8,7 @@ struct ThreadDetailView: View {
     let forumName: String
 
     @EnvironmentObject private var account: AccountModel
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var posts: [PostModel] = []
     @State private var threadInfo: ThreadSummary?
     @State private var page = 0
@@ -16,6 +17,7 @@ struct ThreadDetailView: View {
     @State private var errorMessage: String?
     @State private var toast: String?
     @State private var sortType = 0
+    @State private var sortApplied = false
     @State private var onlyAuthor = false
     @State private var expanded: [Int64: [SubPostModel]] = [:]
     @State private var loadingFloor: Int64?
@@ -25,6 +27,11 @@ struct ThreadDetailView: View {
     @State private var agreedPosts: Set<Int64> = []
     @State private var stored = false
     @State private var confirmDelete: PostModel?
+    @State private var viewerImages: [RichContent] = []
+    @State private var viewerIndex = 0
+    @State private var showViewer = false
+    @State private var playingVideo: TiebaVideo?
+    @State private var showModeration = false
 
     init(thread: ThreadSummary, forumName: String) {
         self.thread = thread
@@ -66,7 +73,16 @@ struct ThreadDetailView: View {
                             showComposer = true
                         },
                         onAgree: { Task { await agree(post) } },
-                        onDelete: { confirmDelete = post }
+                        onDelete: { confirmDelete = post },
+                        onOpenImage: { index in
+                            viewerImages = post.images
+                            viewerIndex = index
+                            showViewer = true
+                        },
+                        onOpenVideo: { video in
+                            playingVideo = video
+                        },
+                        showMedia: !settings.hideMedia
                     )
                     .task {
                         if post.id == posts.last?.id { await loadMore() }
@@ -122,18 +138,50 @@ struct ThreadDetailView: View {
                     Image(systemName: "ellipsis.circle")
                 }
             }
-            ToolbarItem(placement: .bottomBar) {
-                Button {
-                    guard account.isSignedIn else { showLogin = true; return }
-                    replyTarget = nil
-                    showComposer = true
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        showModeration = true
+                    } label: {
+                        Label("吧务管理", systemImage: "shield.lefthalf.filled")
+                    }
+                    Button {
+                        UIPasteboard.general.string = "https://tieba.baidu.com/p/\(thread.id)"
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                    Button {
+                        if let url = URL(string: "https://tieba.baidu.com/p/\(thread.id)") {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("在浏览器打开", systemImage: "safari")
+                    }
                 } label: {
-                    Label("回复", systemImage: "square.and.pencil")
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+
+            if !settings.hideReply {
+                ToolbarItem(placement: .bottomBar) {
+                    Button {
+                        guard account.isSignedIn else { showLogin = true; return }
+                        replyTarget = nil
+                        showComposer = true
+                    } label: {
+                        Label("回复", systemImage: "square.and.pencil")
+                    }
                 }
             }
         }
         .refreshable { await reload() }
-        .task { await reload() }
+        .task {
+            if !sortApplied {
+                sortType = settings.defaultSortType
+                sortApplied = true
+            }
+            await reload()
+        }
         .onChange(of: sortType) { _ in Task { await reload() } }
         .onChange(of: onlyAuthor) { _ in Task { await reload() } }
         .sheet(isPresented: $showComposer) {
@@ -142,6 +190,23 @@ struct ThreadDetailView: View {
         }
         .sheet(isPresented: $showLogin) {
             WebLoginView().environmentObject(account)
+        }
+        .fullScreenCover(isPresented: $showViewer) {
+            PhotoViewer(images: viewerImages, startIndex: viewerIndex)
+        }
+        .fullScreenCover(item: $playingVideo) { video in
+            VideoViewer(video: video, title: current.title)
+        }
+        .sheet(isPresented: $showModeration) {
+            ModerationPanel(
+                forumName: current.forumName,
+                forumId: current.forumId,
+                threadId: current.id,
+                posts: posts
+            ) {
+                await reload()
+            }
+            .environmentObject(account)
         }
         .confirmationDialog("删除这条回复？", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
             Button("删除", role: .destructive) {
@@ -292,6 +357,9 @@ struct PostCell: View {
     let onReply: () -> Void
     let onAgree: () -> Void
     let onDelete: () -> Void
+    let onOpenImage: (Int) -> Void
+    let onOpenVideo: (TiebaVideo) -> Void
+    let showMedia: Bool
 
     private var subPosts: [SubPostModel] { expandedSubPosts ?? post.subPosts }
 
@@ -331,8 +399,27 @@ struct PostCell: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
-            ForEach(post.images) { image in
-                ContentImageView(content: image, maxWidth: 260)
+            if !showMedia {
+                if post.video != nil || !post.images.isEmpty {
+                    Text("媒体已按设置隐藏")
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
+            } else {
+                if let video = post.video, video.playURL != nil {
+                    VideoCard(video: video, maxWidth: 260) {
+                        onOpenVideo(video)
+                    }
+                }
+
+                ForEach(post.images) { image in
+                    ContentImageView(
+                        content: image,
+                        siblings: post.images,
+                        maxWidth: 260,
+                        onOpen: onOpenImage
+                    )
+                }
             }
 
             if !subPosts.isEmpty {

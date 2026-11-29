@@ -1,49 +1,29 @@
 import SwiftUI
 
-/// The forum tab: type a forum's name and read it, or come back to one read before. Oolong's
-/// Android home also lists the forums the account follows and a personalised feed; this port
-/// starts with the forum list itself, which is the part every other screen hangs off.
+/// The forum tab: search a forum by name, jump back into the ones read lately, and see the forums
+/// the account follows as a row of cards — the shape of Oolong's Android home, where the followed
+/// forums sit at the top and everything else hangs below.
 struct ForumHomeView: View {
     @EnvironmentObject private var account: AccountModel
+    @ObservedObject private var router = Router.shared
+
     @State private var keyword = ""
     @State private var recents: [String] = ForumRecents.load()
+    @State private var followed: [ForumSummary] = []
+    @State private var loadingFollowed = false
+    @State private var followedError: String?
     @State private var showLogin = false
+    @State private var showAllFollowed = false
+    @State private var signing = false
+    @State private var signMessage: String?
     @State private var path: [String] = []
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(OolongTheme.secondaryText)
-                        TextField("输入吧名，例如「孙笑川」「原神」", text: $keyword)
-                            .submitLabel(.go)
-                            .onSubmit { open(keyword) }
-                        if !keyword.isEmpty {
-                            Button {
-                                open(keyword)
-                            } label: {
-                                Text("进入").font(.footnote.weight(.semibold))
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-
-                if !recents.isEmpty {
-                    Section("最近逛过") {
-                        ForEach(recents, id: \.self) { name in
-                            NavigationLink(value: name) {
-                                Label(name, systemImage: "bubble.left.and.bubble.right")
-                            }
-                        }
-                        .onDelete { offsets in
-                            recents.remove(atOffsets: offsets)
-                            ForumRecents.save(recents)
-                        }
-                    }
-                }
-
+                searchSection
+                followedSection
+                recentsSection
                 if !account.isSignedIn {
                     Section {
                         Button {
@@ -56,6 +36,7 @@ struct ForumHomeView: View {
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("逛吧")
             .navigationDestination(for: String.self) { name in
                 ForumThreadListView(forumName: name)
@@ -63,8 +44,152 @@ struct ForumHomeView: View {
             .sheet(isPresented: $showLogin) {
                 WebLoginView().environmentObject(account)
             }
+            .sheet(isPresented: $showAllFollowed) {
+                NavigationStack {
+                    FollowedForumsView()
+                        .environmentObject(account)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { showAllFollowed = false }
+                            }
+                        }
+                }
+            }
+            .refreshable {
+                await loadFollowed(force: true)
+            }
+            .task {
+                if followed.isEmpty { await loadFollowed(force: false) }
+            }
+            .onChange(of: account.session?.uid) { _ in
+                followed = []
+                Task { await loadFollowed(force: true) }
+            }
+            .onChange(of: router.forumToOpen) { name in
+                guard let name else { return }
+                router.forumToOpen = nil
+                open(name)
+            }
         }
     }
+
+    // MARK: - Sections
+
+    private var searchSection: some View {
+        Section {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(OolongTheme.secondaryText)
+                TextField("输入吧名，例如「孙笑川」「原神」", text: $keyword)
+                    .submitLabel(.go)
+                    .onSubmit { open(keyword) }
+                if !keyword.isEmpty {
+                    Button {
+                        open(keyword)
+                    } label: {
+                        Text("进入").font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var followedSection: some View {
+        if account.isSignedIn {
+            Section {
+                if loadingFollowed && followed.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在读取关注的吧…")
+                            .font(.footnote)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                    .padding(.vertical, 6)
+                } else if let followedError {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(followedError)
+                            .font(.footnote)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                        Button("重试") { Task { await loadFollowed(force: true) } }
+                            .font(.footnote)
+                    }
+                } else if followed.isEmpty {
+                    Text("还没有关注的吧，进吧后点右上角的关注。")
+                        .font(.footnote)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(followed.prefix(20)) { forum in
+                                FollowedForumCard(forum: forum) {
+                                    open(forum.name)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                }
+
+                HStack(spacing: 14) {
+                    Button {
+                        Task { await signFollowed() }
+                    } label: {
+                        if signing {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("签到中…")
+                            }
+                            .font(.footnote)
+                        } else {
+                            Label("一键签到", systemImage: "checkmark.seal")
+                                .font(.footnote)
+                        }
+                    }
+                    .disabled(signing || followed.isEmpty)
+
+                    Button {
+                        showAllFollowed = true
+                    } label: {
+                        Label("全部关注", systemImage: "list.bullet")
+                            .font(.footnote)
+                    }
+                }
+                .buttonStyle(.borderless)
+
+                if let signMessage {
+                    Text(signMessage)
+                        .font(.caption)
+                        .foregroundStyle(OolongTheme.accent)
+                }
+            } header: {
+                Text("关注的吧")
+            } footer: {
+                Text("点卡片直接进吧，长按「全部关注」可以管理。")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recentsSection: some View {
+        if !recents.isEmpty {
+            Section("最近逛过") {
+                ForEach(recents, id: \.self) { name in
+                    NavigationLink(value: name) {
+                        Label(name, systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+                .onDelete { offsets in
+                    recents.remove(atOffsets: offsets)
+                    ForumRecents.save(recents)
+                }
+            }
+        }
+    }
+
+    // MARK: - Work
 
     private func open(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,6 +200,97 @@ struct ForumHomeView: View {
         ForumRecents.save(recents)
         keyword = ""
         path.append(trimmed)
+    }
+
+    private func loadFollowed(force: Bool) async {
+        guard account.isSignedIn else {
+            followed = []
+            return
+        }
+        if loadingFollowed { return }
+        loadingFollowed = true
+        followedError = nil
+        defer { loadingFollowed = false }
+        do {
+            var collected: [ForumSummary] = []
+            var page = 1
+            repeat {
+                let result = try await FormAPI.shared.followedForums(page: page, pageSize: 50)
+                collected.append(contentsOf: result.forums)
+                page += 1
+                if !result.hasMore || page > 4 { break }
+            } while true
+            followed = collected
+            if collected.isEmpty {
+                followedError = "服务器没有返回关注的吧"
+            }
+        } catch {
+            if followed.isEmpty { followedError = error.localizedDescription }
+        }
+    }
+
+    private func signFollowed() async {
+        guard let session = account.session, let tbs = session.tbs else {
+            signMessage = "先登录，等 tbs 拿到后再试"
+            return
+        }
+        signing = true
+        signMessage = nil
+        defer { signing = false }
+        do {
+            let ids = followed.map(\.id)
+            guard !ids.isEmpty else { return }
+            var signed = 0
+            var index = 0
+            while index < ids.count {
+                let batch = Array(ids[index..<min(index + 50, ids.count)])
+                if let result = try? await FormAPI.shared.multiSign(forumIds: batch, tbs: tbs) {
+                    signed += result.signedCount
+                }
+                index += 50
+            }
+            signMessage = "签到完成，成功 \(signed) 个吧"
+        }
+    }
+}
+
+/// One followed forum as a card: its avatar, its name and how many people are in it.
+struct FollowedForumCard: View {
+    let forum: ForumSummary
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(spacing: 6) {
+                PhotoImage(url: forum.avatarURL)
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                Text(forum.name)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 72)
+
+                Text(shortCount(forum.memberNum))
+                    .font(.system(size: 10))
+                    .foregroundStyle(OolongTheme.secondaryText)
+            }
+            .frame(width: 80)
+            .padding(.vertical, 8)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shortCount(_ value: Int) -> String {
+        switch value {
+        case 0: return "—"
+        case ..<10_000: return "\(value) 人"
+        case ..<100_000_000:
+            return String(format: "%.1f 万", Double(value) / 10_000)
+        default:
+            return String(format: "%.1f 亿", Double(value) / 100_000_000)
+        }
     }
 }
 

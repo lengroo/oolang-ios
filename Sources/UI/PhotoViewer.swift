@@ -1,0 +1,377 @@
+import SwiftUI
+import Photos
+import UIKit
+
+/// Loads a picture once and keeps it, so a list thumbnail and the viewer that opens from it share
+/// one download instead of fetching the same bytes twice.
+final class RemoteImageCache {
+    static let shared = RemoteImageCache()
+
+    private let cache = NSCache<NSURL, UIImage>()
+
+    private init() {
+        cache.countLimit = 200
+    }
+
+    func image(for url: URL) -> UIImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    func store(_ image: UIImage, for url: URL) {
+        cache.setObject(image, forKey: url as NSURL)
+    }
+
+    func removeAll() {
+        cache.removeAllObjects()
+    }
+}
+
+/// Loads one picture off the network into an image, keeping it in the shared cache.
+///
+/// The class is not main-actor isolated so a view can create it in a property initializer; every
+/// published change hops to the main actor instead.
+final class RemoteImageLoader: ObservableObject {
+    @Published private(set) var image: UIImage?
+    @Published private(set) var failed = false
+
+    private var task: Task<Void, Never>?
+    private var current: URL?
+
+    func load(_ url: URL?) {
+        guard let url else { return }
+        if current == url { return }
+        current = url
+        task?.cancel()
+
+        if let cached = RemoteImageCache.shared.image(for: url) {
+            image = cached
+            failed = false
+            return
+        }
+
+        image = nil
+        failed = false
+        task = Task { [weak self] in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                if Task.isCancelled { return }
+                guard let decoded = UIImage(data: data) else {
+                    await MainActor.run { self?.failed = true }
+                    return
+                }
+                RemoteImageCache.shared.store(decoded, for: url)
+                await MainActor.run { self?.image = decoded }
+            } catch {
+                if !Task.isCancelled {
+                    await MainActor.run { self?.failed = true }
+                }
+            }
+        }
+    }
+}
+
+/// One picture off the network, with a placeholder while it comes and a mark when it doesn't.
+struct PhotoImage: View {
+    let url: URL?
+    var contentMode: ContentMode = .fill
+
+    @StateObject private var loader = RemoteImageLoader()
+
+    var body: some View {
+        ZStack {
+            if let image = loader.image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else if loader.failed {
+                Color(uiColor: .tertiarySystemFill)
+                    .overlay(
+                        Image(systemName: "photo")
+                            .font(.title3)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    )
+            } else {
+                Color(uiColor: .tertiarySystemFill)
+                    .overlay(ProgressView().controlSize(.small))
+            }
+        }
+        .task(id: url) {
+            loader.load(url)
+        }
+    }
+}
+
+/// Full-screen pictures: pinch and double-tap to zoom, swipe between the pictures of one post,
+/// long pictures scroll as a whole, and the current one saves to the photo library.
+struct PhotoViewer: View {
+    let images: [RichContent]
+    @State private var index: Int
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var drag: CGSize = .zero
+    @State private var notice: String?
+    @State private var saving = false
+
+    init(images: [RichContent], startIndex: Int = 0) {
+        self.images = images
+        _index = State(initialValue: min(max(0, startIndex), max(0, images.count - 1)))
+    }
+
+    private var current: RichContent? {
+        images.indices.contains(index) ? images[index] : nil
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            TabView(selection: $index) {
+                ForEach(Array(images.enumerated()), id: \.offset) { offset, content in
+                    PhotoPage(content: content)
+                        .tag(offset)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+
+            VStack {
+                topBar
+                Spacer()
+                bottomBar
+            }
+        }
+        .offset(y: drag.height)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    // Only a downward pull dismisses; sideways swipes belong to the pager.
+                    if abs(value.translation.height) > abs(value.translation.width) {
+                        drag = CGSize(width: 0, height: max(0, value.translation.height))
+                    }
+                }
+                .onEnded { _ in
+                    if drag.height > 120 {
+                        dismiss()
+                    } else {
+                        withAnimation(.easeOut(duration: 0.2)) { drag = .zero }
+                    }
+                }
+        )
+        .overlay(alignment: .center) {
+            if let notice {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.black.opacity(0.7), in: Capsule())
+                    .transition(.opacity)
+            }
+        }
+        .statusBarHidden()
+        .onChange(of: index) { _ in notice = nil }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(.black.opacity(0.45), in: Circle())
+            }
+
+            Spacer()
+
+            if images.count > 1 {
+                Text("\(index + 1) / \(images.count)")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.45), in: Capsule())
+            }
+
+            Spacer()
+
+            Button {
+                Task { await save() }
+            } label: {
+                Group {
+                    if saving {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .background(.black.opacity(0.45), in: Circle())
+            }
+            .disabled(saving)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 18) {
+            if let current, current.width > 0, current.height > 0 {
+                Text("\(current.width) × \(current.height)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            Spacer()
+            if let current, let link = URL(string: current.link), !current.link.isEmpty {
+                ShareLink(item: link) {
+                    Image(systemName: "square.and.arrow.up")
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+    }
+
+    private func save() async {
+        guard let url = current?.imageURL else { return }
+        saving = true
+        defer { saving = false }
+
+        let image: UIImage?
+        if let cached = RemoteImageCache.shared.image(for: url) {
+            image = cached
+        } else if let (data, _) = try? await URLSession.shared.data(from: url) {
+            image = UIImage(data: data)
+        } else {
+            image = nil
+        }
+
+        guard let picture = image else {
+            notice = "图片还没下载好"
+            return
+        }
+
+        do {
+            try await PhotoSaver.save(picture)
+            notice = "已保存到相册"
+        } catch {
+            notice = error.localizedDescription
+        }
+    }
+}
+
+/// One page of the viewer: a long picture scrolls, anything else zooms.
+struct PhotoPage: View {
+    let content: RichContent
+
+    private var isLong: Bool {
+        guard content.width > 0, content.height > 0 else { return false }
+        return Double(content.height) / Double(content.width) > 2.5
+    }
+
+    var body: some View {
+        Group {
+            if isLong {
+                // A long picture is taller than the screen: fit it to the width and let it scroll.
+                ScrollView(.vertical, showsIndicators: true) {
+                    PhotoImage(url: content.imageURL, contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                ZoomableImage(url: content.imageURL)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A picture that zooms: pinch, and double-tap to go between fit and 2.5×.
+struct ZoomableImage: View {
+    let url: URL?
+
+    @State private var scale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
+    var body: some View {
+        PhotoImage(url: url, contentMode: .fit)
+            .scaleEffect(scale)
+            .offset(offset)
+            .gesture(
+                MagnificationGesture()
+                    .onChanged { value in
+                        scale = min(4, max(1, baseScale * value))
+                    }
+                    .onEnded { _ in
+                        if scale <= 1.01 { reset() } else { baseScale = scale }
+                    }
+            )
+            .simultaneousGesture(
+                DragGesture()
+                    .onChanged { value in
+                        guard scale > 1 else { return }
+                        offset = CGSize(
+                            width: baseOffset.width + value.translation.width,
+                            height: baseOffset.height + value.translation.height
+                        )
+                    }
+                    .onEnded { _ in baseOffset = offset }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if scale > 1 {
+                        reset()
+                    } else {
+                        scale = 2.5
+                        baseScale = 2.5
+                    }
+                }
+            }
+    }
+
+    private func reset() {
+        scale = 1
+        baseScale = 1
+        offset = .zero
+        baseOffset = .zero
+    }
+}
+
+/// Writing a picture into the photo library, asking for the add-only permission first.
+enum PhotoSaver {
+    enum SaveError: LocalizedError {
+        case denied
+        case failed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .denied: return "没有相册权限，去设置里打开"
+            case .failed(let reason): return reason
+            }
+        }
+    }
+
+    static func save(_ image: UIImage) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw SaveError.denied
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            } completionHandler: { success, error in
+                if success {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: SaveError.failed(error?.localizedDescription ?? "保存失败"))
+                }
+            }
+        }
+    }
+}

@@ -8,15 +8,8 @@ struct AvatarView: View {
 
     var body: some View {
         Group {
-            if let url {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        fallback
-                    }
-                }
+            if url != nil {
+                PhotoImage(url: url)
             } else {
                 fallback
             }
@@ -35,26 +28,43 @@ struct AvatarView: View {
     }
 }
 
-/// A picture inside a post or a thread preview, laid out in the list.
+/// A picture inside a post or a thread preview, laid out in the list. Tapping it opens the
+/// viewer at that picture, over the whole set it belongs to.
 struct ContentImageView: View {
     let content: RichContent
+    /// Every picture of the post, so the viewer can swipe between them.
+    var siblings: [RichContent] = []
     var maxWidth: CGFloat = 220
+    var onOpen: ((Int) -> Void)?
+
+    private var index: Int {
+        siblings.firstIndex(of: content) ?? 0
+    }
 
     var body: some View {
         if let url = content.imageURL {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                case .failure:
-                    Color(uiColor: .tertiarySystemFill)
-                        .overlay(Image(systemName: "photo").foregroundStyle(OolongTheme.secondaryText))
-                default:
-                    Color(uiColor: .tertiarySystemFill)
+            Button {
+                if let onOpen {
+                    onOpen(index)
                 }
+            } label: {
+                PhotoImage(url: url)
+                    .frame(maxWidth: maxWidth, maxHeight: 200)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        if content.width > 0, content.height > 0,
+                           Double(content.height) / Double(content.width) > 2.5 {
+                            Text("长图")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                                .padding(6)
+                        }
+                    }
             }
-            .frame(maxWidth: maxWidth, maxHeight: 200)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .buttonStyle(.plain)
         }
     }
 }

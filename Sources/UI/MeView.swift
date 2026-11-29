@@ -98,6 +98,14 @@ struct MeView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Label("设置", systemImage: "gearshape")
+                    }
+                }
+
+                Section {
                     LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                     LabeledContent("客户端身份", value: "22.10.1.0")
                 } header: {

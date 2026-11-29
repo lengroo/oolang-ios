@@ -21,6 +21,8 @@ struct ExploreView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showLogin = false
+    @State private var viewerImages: [RichContent] = []
+    @State private var showViewer = false
 
     var body: some View {
         NavigationStack {
@@ -40,15 +42,9 @@ struct ExploreView: View {
                 if tab == .topics {
                     ForEach(topics) { topic in
                         HStack(spacing: 10) {
-                            AsyncImage(url: topic.pictureURL) { phase in
-                                if case .success(let image) = phase {
-                                    image.resizable().scaledToFill()
-                                } else {
-                                    Color(uiColor: .tertiarySystemFill)
-                                }
-                            }
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            PhotoImage(url: topic.pictureURL)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(topic.name).font(.subheadline.weight(.medium))
@@ -70,7 +66,10 @@ struct ExploreView: View {
                         NavigationLink {
                             ThreadDetailView(thread: thread, forumName: thread.forumName)
                         } label: {
-                            ExploreRow(thread: thread)
+                            ExploreRow(thread: thread) { _ in
+                                viewerImages = thread.previewImages
+                                showViewer = true
+                            }
                         }
                         .task {
                             if thread.id == threads.last?.id { await loadMore() }
@@ -87,6 +86,9 @@ struct ExploreView: View {
             .task { await reload() }
             .onChange(of: tab) { _ in Task { await reload() } }
             .sheet(isPresented: $showLogin) { WebLoginView().environmentObject(account) }
+            .fullScreenCover(isPresented: $showViewer) {
+                PhotoViewer(images: viewerImages)
+            }
         }
     }
 
@@ -135,6 +137,7 @@ struct ExploreView: View {
 /// A row of the explore feeds: forum name, title, preview, counts.
 struct ExploreRow: View {
     let thread: ThreadSummary
+    var onOpenImage: ((Int) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -160,7 +163,12 @@ struct ExploreRow: View {
                     .lineLimit(3)
             }
             if let image = thread.previewImages.first {
-                ContentImageView(content: image, maxWidth: 180)
+                ContentImageView(
+                    content: image,
+                    siblings: thread.previewImages,
+                    maxWidth: 180,
+                    onOpen: onOpenImage
+                )
             }
             HStack(spacing: 10) {
                 Text(thread.createdDate.relativeDescription)

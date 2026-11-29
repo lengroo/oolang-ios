@@ -61,15 +61,16 @@ c/u/feed/userpost       error_code=0  post_list=6
 - [x] 个人主页（资料、主题/回复列表、关注/取关）
 - [x] 关注的吧（列表 + 一键签到）
 - [x] 我的收藏
-- [ ] 图片查看器（缩放/长图/保存）—— 目前列表内联展示
-- [ ] 视频播放（AVPlayer）
-- [ ] 设置页（主题、字号、清理缓存）
-- [ ] 吧务管理面板
+- [x] 图片查看器（双指缩放、双击放大、长图整图滚动、左右翻页、存相册、分享）
+- [x] 图片加载缓存（NSCache，列表缩略图与查看器共用一次下载）
+- [x] 视频播放（AVPlayer、进度拖动、画中画、保存到相册、封面卡片）
+- [x] 设置页（浏览 / 图片与视频 / 外观 / 签到 / 存储 / 关于，共 16 项，键名对齐 SettingKeys.kt）
+- [x] 吧务管理面板（删主题、删楼层，需吧务权限）
 
 ## D. 本地能力
 
-- [ ] SQLite 缓存
-- [x] 图片异步加载（AsyncImage + URLSession 缓存）
-- [ ] 后台签到（BGTaskScheduler）
+- [x] SQLite 缓存（帖子列表与楼层，6 小时过期，设置页可清）
+- [x] 图片异步加载（自定义 RemoteImageLoader + NSCache，替代 AsyncImage）
+- [x] 后台签到（BGTaskScheduler，标识 oolong.client.sign，可手动触发）
 - [x] 会话持久化（UserDefaults）
-- [ ] 深链（tieba:// 与 https 帖子链接）
+- [x] 深链（oolong:// 与 tieba://，以及 https://tieba.baidu.com/p/<tid>、/f?kw=<吧名>）

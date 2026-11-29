@@ -1,0 +1,95 @@
+import Foundation
+import SwiftUI
+
+/// A link into the app, from tieba:// or a https link copied out of the app or a browser.
+///
+/// The Android app answers the same two shapes: a thread by tid or by the /p/<tid> path, and a
+/// forum by name or by the /f?kw=<name> query.
+enum DeepLink: Equatable {
+    case thread(tid: Int64, postId: Int64?)
+    case forum(name: String)
+    case user(uid: Int64)
+
+    /// Parses a URL, or nothing when it isn't a link the app knows.
+    static func parse(_ url: URL) -> DeepLink? {
+        let scheme = url.scheme?.lowercased()
+        let host = url.host?.lowercased()
+
+        // tieba://thread/123  tieba://forum/孙笑川  tieba://user/456
+        if scheme == "tieba" || scheme == "oolong" {
+            let parts = ([host] + url.pathComponents).compactMap { $0 }.filter { $0 != "/" && !$0.isEmpty }
+            guard parts.count >= 2 else { return nil }
+            let head = parts[0].lowercased()
+            let value = parts[1].removingPercentEncoding ?? parts[1]
+            switch head {
+            case "thread", "p":
+                guard let tid = Int64(value) else { return nil }
+                return .thread(tid: tid, postId: nil)
+            case "forum", "f":
+                return .forum(name: value)
+            case "user", "u", "home":
+                guard let uid = Int64(value) else { return nil }
+                return .user(uid: uid)
+            default:
+                return nil
+            }
+        }
+
+        // https://tieba.baidu.com/p/123?pn=1  /f?kw=孙笑川  /home/main?un=名字
+        guard let host, host.hasSuffix("tieba.baidu.com") else { return nil }
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = Dictionary(
+            (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let path = url.path
+
+        if let range = path.range(of: #"/p/(\d+)"#, options: .regularExpression) {
+            let digits = path[range].dropFirst(3)
+            guard let tid = Int64(digits) else { return nil }
+            return .thread(tid: tid, postId: nil)
+        }
+        if path.hasPrefix("/f") {
+            if let name = query["kw"], !name.isEmpty { return .forum(name: name) }
+            return nil
+        }
+        if path.hasPrefix("/home/main") || path.hasPrefix("/home") {
+            if let uid = query["id"].flatMap({ Int64($0) }) { return .user(uid: uid) }
+            if let un = query["un"], !un.isEmpty { return .user(uid: 0) }
+            return nil
+        }
+        if let tid = query["tid"].flatMap({ Int64($0) }) {
+            return .thread(tid: tid, postId: nil)
+        }
+        return nil
+    }
+}
+
+/// What a deep link asked the tabs to open; the root view reads it and clears it.
+@MainActor
+final class Router: ObservableObject {
+    static let shared = Router()
+
+    @Published var pending: DeepLink?
+    @Published var selectedTab = 0
+    /// The forum the 逛吧 tab should open, and the thread it should push after it.
+    @Published var forumToOpen: String?
+    @Published var threadToOpen: Int64?
+
+    private init() {}
+
+    func open(_ link: DeepLink) {
+        pending = link
+        switch link {
+        case .forum(let name):
+            forumToOpen = name
+            threadToOpen = nil
+            selectedTab = 0
+        case .thread(let tid, _):
+            threadToOpen = tid
+            selectedTab = 0
+        case .user:
+            selectedTab = 4
+        }
+    }
+}

@@ -11,6 +11,8 @@ struct ForumThreadListView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var sortType = 0
+    @State private var viewerImages: [RichContent] = []
+    @State private var showViewer = false
 
     init(forumName: String) {
         self.forumName = forumName
@@ -43,7 +45,11 @@ struct ForumThreadListView: View {
                     NavigationLink {
                         ThreadDetailView(thread: thread, forumName: forumName)
                     } label: {
-                        ThreadRowView(thread: thread)
+                        ThreadRowView(thread: thread) { index in
+                            viewerImages = thread.previewImages
+                            showViewer = true
+                            _ = index
+                        }
                     }
                     .task {
                         if thread.id == threads.last?.id { await loadMore() }
@@ -77,6 +83,9 @@ struct ForumThreadListView: View {
         }
         .refreshable { await reload() }
         .task { await reload() }
+        .fullScreenCover(isPresented: $showViewer) {
+            PhotoViewer(images: viewerImages)
+        }
         .onChange(of: sortType) { _ in
             Task { await reload() }
         }
@@ -149,6 +158,7 @@ struct ForumHeaderView: View {
 /// One thread in the list: title, preview, author, counts.
 struct ThreadRowView: View {
     let thread: ThreadSummary
+    var onOpenImage: ((Int) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -168,11 +178,21 @@ struct ThreadRowView: View {
             }
 
             if let image = thread.previewImages.first {
-                ContentImageView(content: image)
-                    .padding(.top, 2)
+                ContentImageView(
+                    content: image,
+                    siblings: thread.previewImages,
+                    onOpen: onOpenImage
+                )
+                .padding(.top, 2)
             }
 
             HStack(spacing: 8) {
+                if thread.video != nil {
+                    Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.accent)
+                }
                 if let author = thread.author {
                     Text(author.displayName)
                     Text("·").foregroundStyle(OolongTheme.secondaryText)

@@ -76,6 +76,35 @@ enum PbDecode {
         return RichContent(type: type, text: text, link: link, src: src, bigSrc: "", width: 0, height: 0)
     }
 
+    /// tieba.VideoInfo: videoUrl 2, videoDuration 3, videoWidth 4, videoHeight 5,
+    /// thumbnailUrl 6, thumbnailWidth 7, thumbnailHeight 8.
+    static func video(_ bytes: [UInt8]) -> TiebaVideo {
+        var reader = ProtoReader(bytes)
+        var url = ""
+        var duration = 0
+        var width = 0
+        var height = 0
+        var thumbnail = ""
+        var thumbnailWidth = 0
+        var thumbnailHeight = 0
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (2, .lengthDelimited): url = reader.readString()
+            case (3, .varint): duration = Int(reader.readUInt32())
+            case (4, .varint): width = Int(reader.readUInt32())
+            case (5, .varint): height = Int(reader.readUInt32())
+            case (6, .lengthDelimited): thumbnail = reader.readString()
+            case (7, .varint): thumbnailWidth = Int(reader.readUInt32())
+            case (8, .varint): thumbnailHeight = Int(reader.readUInt32())
+            default: reader.skip(tag.wire)
+            }
+        }
+        return TiebaVideo(
+            url: url, duration: duration, width: width, height: height,
+            thumbnail: thumbnail, thumbnailWidth: thumbnailWidth, thumbnailHeight: thumbnailHeight
+        )
+    }
+
     // MARK: - Page
 
     static func page(_ bytes: [UInt8]) -> PageInfo {
@@ -169,6 +198,7 @@ enum PbDecode {
         var abstracts: [RichContent] = []
         var forumId: Int64 = 0
         var forumName = ""
+        var video: TiebaVideo?
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readInt64()
@@ -184,13 +214,15 @@ enum PbDecode {
             case (28, .lengthDelimited): forumName = reader.readString()
             case (45, .varint): createTime = Int(reader.readInt32())
             case (124, .varint): agreeNum = Int(reader.readInt32())
+            case (79, .lengthDelimited): video = self.video(reader.readBytes())
             default: reader.skip(tag.wire)
             }
         }
         return ThreadSummary(
             id: id, title: title, replyNum: replyNum, viewNum: viewNum, agreeNum: agreeNum,
             commentNum: commentNum, createTime: createTime, isTop: isTop, isGood: isGood,
-            author: author, abstracts: abstracts, forumId: forumId, forumName: forumName
+            author: author, abstracts: abstracts, forumId: forumId, forumName: forumName,
+            video: video
         )
     }
 
@@ -240,6 +272,7 @@ enum PbDecode {
         var subs: [SubPostModel] = []
         var author: TiebaUser?
         var threadId: Int64 = 0
+        var video: TiebaVideo?
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readUInt64()
@@ -250,12 +283,14 @@ enum PbDecode {
             case (15, .lengthDelimited): subs = subPosts(reader.readBytes())
             case (23, .lengthDelimited): author = user(reader.readBytes())
             case (46, .varint): threadId = reader.readInt64()
+            case (29, .lengthDelimited): video = self.video(reader.readBytes())
             default: reader.skip(tag.wire)
             }
         }
         return PostModel(
             id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
-            author: author, subPostNumber: subPostNumber, subPosts: subs, threadId: threadId
+            author: author, subPostNumber: subPostNumber, subPosts: subs, threadId: threadId,
+            video: video
         )
     }
 

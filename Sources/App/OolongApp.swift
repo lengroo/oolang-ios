@@ -2,7 +2,9 @@ import SwiftUI
 
 @main
 struct OolongApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var account = AccountModel()
+    @ObservedObject private var settings = SettingsStore.shared
 
     init() {
         NetworkStatus.shared.start()
@@ -12,7 +14,12 @@ struct OolongApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(account)
-                .tint(OolongTheme.accent)
+                .tint(AccentPalette.current)
+                .transaction { transaction in
+                    if settings.reduceMotion {
+                        transaction.animation = nil
+                    }
+                }
         }
     }
 }
@@ -20,17 +27,21 @@ struct OolongApp: App {
 /// The tabs, matching the Android app's main navigation: 逛吧, 发现, 搜索, 消息, 我的.
 struct RootView: View {
     @EnvironmentObject private var account: AccountModel
+    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
     @State private var tab = 0
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { tab = $0; router.selectedTab = $0 })) {
             ForumHomeView()
                 .tabItem { Label("逛吧", systemImage: "bubble.left.and.bubble.right") }
                 .tag(0)
 
-            ExploreView()
-                .tabItem { Label("发现", systemImage: "sparkles") }
-                .tag(1)
+            if !settings.hideExplore {
+                ExploreView()
+                    .tabItem { Label("发现", systemImage: "sparkles") }
+                    .tag(1)
+            }
 
             SearchView()
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
@@ -47,6 +58,14 @@ struct RootView: View {
         }
         .task {
             await account.refreshUser()
+        }
+        .onOpenURL { url in
+            if let link = DeepLink.parse(url) {
+                router.open(link)
+            }
+        }
+        .onChange(of: router.selectedTab) { value in
+            if tab != value { tab = value }
         }
     }
 
