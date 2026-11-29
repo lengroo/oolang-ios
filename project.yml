@@ -21,7 +21,6 @@ targets:
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
-        type: group
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: oolong.client
