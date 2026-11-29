@@ -39,7 +39,7 @@ extension PbDecode {
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .lengthDelimited): avatar = reader.readString()
-            case (2, .varint): id = reader.readUInt64()
+            case (2, .varint): id = Int64(reader.readUInt64())
             case (3, .lengthDelimited): name = reader.readString()
             case (4, .varint): isLike = reader.readUInt32() != 0
             case (5, .varint): memberCount = Int(reader.readUInt32())
@@ -129,9 +129,9 @@ extension PbDecode {
         var agreeNum = 0
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
-            case (1, .varint): forumId = reader.readUInt64()
-            case (2, .varint): threadId = reader.readUInt64()
-            case (3, .varint): postId = reader.readUInt64()
+            case (1, .varint): forumId = Int64(reader.readUInt64())
+            case (2, .varint): threadId = Int64(reader.readUInt64())
+            case (3, .varint): postId = Int64(reader.readUInt64())
             case (4, .varint): isThread = reader.readUInt32() != 0
             case (5, .varint): createTime = Int(reader.readUInt32())
             case (6, .lengthDelimited): forumName = reader.readString()
@@ -344,7 +344,7 @@ extension PbDecode {
         var picture = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
-            case (1, .varint): id = reader.readUInt64()
+            case (1, .varint): id = Int64(reader.readUInt64())
             case (2, .lengthDelimited): name = reader.readString()
             case (3, .varint): discuss = Int(reader.readUInt64())
             case (4, .lengthDelimited): description = reader.readString()
