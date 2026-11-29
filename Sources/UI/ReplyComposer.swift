@@ -15,6 +15,13 @@ struct ReplyComposer: View {
     @State private var errorMessage: String?
     @State private var didPost = false
 
+    init(threadId: Int64, forumId: Int64, forumName: String, replyTo: PostModel?) {
+        self.threadId = threadId
+        self.forumId = forumId
+        self.forumName = forumName
+        self.replyTo = replyTo
+    }
+
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {

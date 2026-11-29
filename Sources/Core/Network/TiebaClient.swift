@@ -4,6 +4,8 @@ import Foundation
 /// profile's headers, one counter for the process's log ids, a random trace id, and a multipart
 /// body of form fields plus the encoded message.
 final class TiebaClient {
+    static let shared = TiebaClient()
+
     let params: CommonParams
     private let session: URLSession
     private let lock = NSLock()
@@ -14,7 +16,7 @@ final class TiebaClient {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 60
-        configuration.httpAdditionalHeaders = [:]
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: configuration)
     }
 
@@ -68,6 +70,19 @@ final class TiebaClient {
         return bytes
     }
 
+    /// Posts one raw multipart body, such as an upload: the fields are signed, the file is not.
+    func postMultipart(_ profile: TiebaProfile, path: String, fields: [(String, String)], fileField: String, file: [UInt8], checkJson: Bool = true) async throws -> Data {
+        let signed = FormSignature.signedParams(fields, withSig: false)
+        let body = MultipartBody(fields: signed, fileField: fileField, file: file)
+        var request = self.request(profile, path: path, method: "POST")
+        request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+        request.httpBody = body.encoded()
+        let (data, response) = try await session.data(for: request)
+        try checkStatus(response)
+        if checkJson { try TiebaErrorReader.checkJson(data) }
+        return data
+    }
+
     /// Posts one form request: the business parameters with the common ones, then sign and sig.
     @discardableResult
     func postForm(_ profile: TiebaProfile, path: String, params business: [(String, String)], includeTbs: Bool = false, withSig: Bool = false, omitCommon: Set<String> = []) async throws -> Data {
@@ -87,11 +102,14 @@ final class TiebaClient {
         return data
     }
 
-    /// Gets a JSON page of the web stack, such as the search page.
-    func get(_ profile: TiebaProfile, path: String, query: [(String, String)] = []) async throws -> Data {
+    /// Gets a JSON page of the web stack, such as the search page or a ranking.
+    func get(_ profile: TiebaProfile, path: String, query: [(String, String)] = [], extraHeaders: [(String, String)] = []) async throws -> Data {
         let suffix = query.isEmpty ? "" : "?" + query.map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }.joined(separator: "&")
         var request = self.request(profile, path: path + suffix, method: "GET")
         request.httpMethod = "GET"
+        for (name, value) in extraHeaders {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         let (data, response) = try await session.data(for: request)
         try checkStatus(response)
         return data

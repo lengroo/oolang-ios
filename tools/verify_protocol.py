@@ -1,133 +1,307 @@
+#!/usr/bin/env python3
+"""不依赖 Xcode 的协议自检：用与 Swift 端完全相同的字段号、公共参数、隐私编码、
+multipart 边界和请求头，直连 tiebac.baidu.com 打一遍主要接口。
 
-import ssl, urllib.request, time, random, struct
+    python3 tools/verify_protocol.py
+
+改动 Swift 端字段号后先跑它，确认服务器还认这套参数，再去 Xcode 里编。
+"""
+import ssl
+import struct
+import time
+import random
+import urllib.request
 
 ALPHA = "qogjOuCRNkfil5p4SQ3LAmxGKZTdesvB6z_YPahMI9t80rJyHW1DEwFbc7nUVX2-"
-KEY = 0x2d382324
-def rot(v, n): return ((v >> n) | (v << (32 - n))) & 0xFFFFFFFF
-def pe(value):
-    if not value.strip(): return ""
-    d = value.encode(); L = len(d); w = [0]*((L+3)//4)
-    for i, b in enumerate(d): w[i//4] |= b << (8*(i % 4))
-    for i in range(L//4): w[i] = KEY ^ rot(w[i], 3)
-    if L % 4: w[L//4] ^= KEY
-    bb = lambda i: (w[i//4] >> (8*(i % 4))) & 0xFF if i < L else 0
-    out=[]; i=0
-    while i < L:
-        b0,b1,b2 = bb(i),bb(i+1),bb(i+2)
-        out += [ALPHA[b0&0x3F], ALPHA[b1&0x3F], ALPHA[b2&0x3F], ALPHA[((b1>>6)<<2)|((b0>>6)<<4)|(b2>>6)]]
+KEY = 0x2D382324
+BOUNDARY = "--------7da3d81520810*"
+VERSION = "22.10.1.0"
+CHANNEL = "1020031h"
+
+
+def rotate_right(value, n):
+    return ((value >> n) | (value << (32 - n))) & 0xFFFFFFFF
+
+
+def privacy_encode(value):
+    """PrivacyEncoding.encode: 32 位小端字 XOR + 循环右移 3，再 6 bit 查表。"""
+    if not value.strip():
+        return ""
+    data = value.encode()
+    length = len(data)
+    words = [0] * ((length + 3) // 4)
+    for i, byte in enumerate(data):
+        words[i // 4] |= byte << (8 * (i % 4))
+    for i in range(length // 4):
+        words[i] = KEY ^ rotate_right(words[i], 3)
+    if length % 4:
+        words[length // 4] ^= KEY
+
+    def byte_at(i):
+        return (words[i // 4] >> (8 * (i % 4))) & 0xFF if i < length else 0
+
+    out = []
+    i = 0
+    while i < length:
+        b0, b1, b2 = byte_at(i), byte_at(i + 1), byte_at(i + 2)
+        out.append(ALPHA[b0 & 0x3F])
+        out.append(ALPHA[b1 & 0x3F])
+        out.append(ALPHA[b2 & 0x3F])
+        out.append(ALPHA[((b1 >> 6) << 2) | ((b0 >> 6) << 4) | (b2 >> 6)])
         i += 3
-    out.append(chr(65 + L % 3))
+    out.append(chr(65 + length % 3))
     return "".join(out)
-def varint(v):
-    v &= (1<<64)-1; o=bytearray()
+
+
+def varint(value):
+    value &= (1 << 64) - 1
+    out = bytearray()
     while True:
-        b=v&0x7F; v>>=7
-        o.append(b|0x80 if v else b)
-        if not v: return bytes(o)
-def tag(f,w): return varint((f<<3)|w)
-def sv(f,v): return tag(f,0)+varint(v)
-def ss(f,v):
-    b=v.encode() if isinstance(v,str) else v
-    return tag(f,2)+varint(len(b))+b
-def sd(f,v): return tag(f,1)+struct.pack("<d", v)
-def parse(b):
-    i=0; out=[]
-    while i < len(b):
-        r=0;s=0
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | 0x80 if value else byte)
+        if not value:
+            return bytes(out)
+
+
+def tag(field, wire):
+    return varint((field << 3) | wire)
+
+
+def f_varint(field, value):
+    return tag(field, 0) + varint(value)
+
+
+def f_string(field, value):
+    data = value.encode() if isinstance(value, str) else value
+    return tag(field, 2) + varint(len(data)) + data
+
+
+def f_double(field, value):
+    return tag(field, 1) + struct.pack("<d", value)
+
+
+def parse(message):
+    i = 0
+    out = []
+    while i < len(message):
+        result = 0
+        shift = 0
         while True:
-            x=b[i];i+=1;r|=(x&0x7F)<<s
-            if not x&0x80: break
-            s+=7
-        f,w=r>>3,r&7
-        if w==0:
-            r2=0;s=0
+            byte = message[i]
+            i += 1
+            result |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                break
+            shift += 7
+        field, wire = result >> 3, result & 7
+        if wire == 0:
+            value = 0
+            shift = 0
             while True:
-                x=b[i];i+=1;r2|=(x&0x7F)<<s
-                if not x&0x80: break
-                s+=7
-            out.append((f,w,r2))
-        elif w==2:
-            n=0;s=0
+                byte = message[i]
+                i += 1
+                value |= (byte & 0x7F) << shift
+                if not byte & 0x80:
+                    break
+                shift += 7
+            out.append((field, wire, value))
+        elif wire == 2:
+            length = 0
+            shift = 0
             while True:
-                x=b[i];i+=1;n|=(x&0x7F)<<s
-                if not x&0x80: break
-                s+=7
-            out.append((f,w,b[i:i+n])); i+=n
-        elif w==5: i+=4; out.append((f,w,None))
-        elif w==1: i+=8; out.append((f,w,None))
-        else: break
+                byte = message[i]
+                i += 1
+                length |= (byte & 0x7F) << shift
+                if not byte & 0x80:
+                    break
+                shift += 7
+            out.append((field, wire, message[i:i + length]))
+            i += length
+        elif wire == 5:
+            i += 4
+            out.append((field, wire, None))
+        elif wire == 1:
+            i += 8
+            out.append((field, wire, None))
+        else:
+            break
     return out
 
-now=int(time.time()*1000)
-cuid="".join(random.choice("0123456789abcdef") for _ in range(32))+"|V"+"".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(8))
-c3aid="A00-"+"".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(32))+"-"+"".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(8))
-aid="".join(random.choice("0123456789abcdef") for _ in range(16))
-V="22.10.1.0"
-UA="Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 tieba/"+V
-ed=time.strftime("%Y")+str(int(time.strftime("%m")))+str(int(time.strftime("%d")))
-common=b"".join([sv(1,2),ss(2,V),sv(8,now),sv(49,now),ss(90,""),ss(29,""),ss(35,c3aid),ss(66,""),sv(55,1),
- ss(7,cuid),ss(32,cuid),ss(33,""),ss(70,"0.95"),ss(68,pe(aid)),ss(74,""),ss(76,pe("Apple")),ss(53,ed),ss(61,""),
- sv(50,now),sv(51,now),ss(43,"4220001"),ss(6,"1020031h"),ss(64,pe("000000000000000")),sv(41,0),ss(73,pe("iPhone")),
- ss(28,"3.0.0"),ss(44,"2035000"),sv(82,1),sv(81,1),sv(12,1),ss(75,pe("17.2")),ss(88,"hybrid-main-pb_1.0.386.1"),
- sv(63,1),ss(24,"1.0.3"),sv(40,0),sd(39,3.0),sv(38,2556),sv(37,1179),ss(42,"3.36.0"),ss(56,""),sv(57,1),
- ss(87,"jepgwebp"),ss(62,UA)])
-app_pos=ss(1,"02:00:00:00:00:00")+sv(2,1)+ss(3,"BD09LL")+sv(6,0)+ss(7,"")
-BOUND="--------7da3d81520810*"
-H={"Cookie":"DNARBBT="+pe("iPhone")+";CUID="+cuid+";ka=open;BAIDUCUID="+pe(cuid)+";need_cookie_decrypt=1;",
-   "cuid":cuid,"c3_aid":c3aid,"User-Agent":UA,"Connection":"Keep-Alive","cuid_gid":"","Charset":"UTF-8",
-   "cuid_galaxy2":cuid,"Accept-Encoding":"identity","x_bd_data_type":"protobuf","client_logid":str(now),
-   "X-Bd-Traceid":"%032x"%random.getrandbits(128),"Content-Type":"multipart/form-data; boundary="+BOUND}
-ctx=ssl.create_default_context(); ctx.check_hostname=False; ctx.verify_mode=ssl.CERT_NONE
-def post(path, message):
-    body=("--"+BOUND+"\r\n"+'Content-Disposition: form-data; name="data"; filename="file"'+"\r\n\r\n").encode()+message+b"\r\n"+("--"+BOUND+"--\r\n").encode()
-    req=urllib.request.Request("https://tiebac.baidu.com/"+path, data=body, headers=H, method="POST")
-    with urllib.request.urlopen(req, timeout=25, context=ctx) as r: return r.read()
 
-# 1) frs/page
-adp=sv(1,0)+sv(2,1)+ss(3,"")
-tr=sv(6,0)+ss(4,"")+ss(15,"Asia/Shanghai")+ss(3,"")
-ae='{"pre_ad_thread_count":0,"iadex":"","req_type":0,"floor_info":"","nad_core_version":"6.54.5"}'
-d=b"".join([ss(1,"孙笑川"),sv(2,90),sv(3,30),sv(8,1),sv(11,1179),sv(12,2556),sd(13,3.0),sv(14,2),sv(15,1),
- ss(16,"recom_flist"),sv(17,0),sv(18,0),sv(19,0),sv(23,0),sv(27,0),ss(39,common),ss(40,""),sv(44,0),ss(45,""),
- sv(47,0),sv(48,0),sv(49,1),ss(50,app_pos),ss(51,adp),ss(52,"2"),ss(53,"-2"),sv(55,0),sv(56,3),sv(58,0),sv(59,1),
- ss(60,""),ss(61,""),ss(62,ae),sv(63,0),ss(64,tr),ss(65,""),sv(66,0),ss(67,"6051009916-1474920995"),sd(68,0.0),
- sv(69,1),sv(70,0),ss(72,""),sv(73,0),ss(74,""),ss(75,""),ss(76,"%7B%7D"),ss(78,""),sv(80,0),ss(82,""),
- sv(84,0),ss(86,""),sv(87,0),sv(88,0),sv(89,0),sv(90,0),sv(91,0),sv(92,1)])
-raw=post("c/f/frs/page?cmd=301001&format=protobuf", ss(1,d))
-top=parse(raw); data=[v for f,w,v in top if f==2][0]; inner=parse(data)
-threads=[v for f,w,v in inner if f==7]
-forum=[v for f,w,v in inner if f==2][0]
-fid=None; fname=None
-for f,w,v in parse(forum):
-    if f==1: fid=v
-    if f==2: fname=v.decode()
-tid=None; title=None
-for f,w,v in parse(threads[0]):
-    if f==1: tid=v
-    if f==3: title=v.decode()
-print("frs ok: threads", len(threads), "tid", tid, "title", title, "forum", fname, fid)
+class Client:
+    def __init__(self):
+        self.now = int(time.time() * 1000)
+        self.cuid = "".join(random.choice("0123456789abcdef") for _ in range(32))
+        self.cuid += "|V" + "".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(8))
+        self.c3 = "A00-" + "".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(32))
+        self.c3 += "-" + "".join(random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(8))
+        self.android_id = "".join(random.choice("0123456789abcdef") for _ in range(16))
+        self.ua = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 "
+                   "(KHTML, like Gecko) Mobile/15E148 tieba/" + VERSION)
+        self.event_day = time.strftime("%Y") + str(int(time.strftime("%m"))) + str(int(time.strftime("%d")))
+        self.context = ssl.create_default_context()
+        self.context.check_hostname = False
+        self.context.verify_mode = ssl.CERT_NONE
 
-# 2) pb/page with the Swift field set
-tidc = tid & ((1<<63)-1)
-d2=b"".join([sv(1,0),sv(2,0),sv(3,0),sv(4,tidc),sv(5,0),sv(6,0),sv(7,0),sv(8,1),sv(9,4),sv(10,0),sv(13,15),
- sv(14,1179),sv(15,2556),sd(16,3.0),sv(17,2),sv(18,1),sv(20,0),sv(21,0),sv(23,0),ss(25,common),sv(33,0),sv(34,0),
- sv(35,0),ss(50,""),ss(51,""),ss(52,"10"),ss(53,app_pos),sv(54,0),sv(56,fid&((1<<63)-1) if fid else 0),sv(57,0),
- ss(58,sv(1,0)+sv(2,1)+sv(4,1)),sv(65,0),sv(71,0),sv(73,0),sv(74,1),sv(75,2),sv(76,0),sv(78,0),sv(80,0),sv(81,0),sv(82,0)])
-raw2=post("c/f/pb/page?cmd=302001&format=protobuf", ss(1,d2))
-top2=parse(raw2)
-err=[v for f,w,v in top2 if f==1]
-if err: print("pb error:", parse(err[0]))
-data2=[v for f,w,v in top2 if f==2]
-if not data2:
-    print("pb/page: no data, top fields", [(f,w) for f,w,v in top2]); raise SystemExit
-inner2=parse(data2[0])
-posts=[v for f,w,v in inner2 if f==6]
-thread=[v for f,w,v in inner2 if f==8]
-print("pb ok: posts", len(posts), "thread", len(thread))
-for f,w,v in parse(posts[0]):
-    if f in (1,3,4): print("  post field", f, w, v if not isinstance(v,bytes) else len(v))
-for f,w,v in parse(posts[0]):
-    if f==5 and isinstance(v,bytes):
-        txt=[x.decode("utf-8","ignore") for ff,ww,x in parse(v) if ff==2 and isinstance(x,bytes)]
-        print("  first floor text:", "".join(txt)[:40]); break
+    def common(self):
+        now = self.now
+        return b"".join([
+            f_varint(1, 2), f_string(2, VERSION), f_varint(8, now), f_varint(49, now),
+            f_string(90, ""), f_string(29, ""), f_string(35, self.c3), f_string(66, ""),
+            f_varint(55, 1), f_string(7, self.cuid), f_string(32, self.cuid), f_string(33, ""),
+            f_string(70, "0.95"), f_string(68, privacy_encode(self.android_id)), f_string(74, ""),
+            f_string(76, privacy_encode("Apple")), f_string(53, self.event_day), f_string(61, ""),
+            f_varint(50, now), f_varint(51, now), f_string(43, "4220001"), f_string(6, CHANNEL),
+            f_string(64, privacy_encode("000000000000000")), f_varint(41, 0),
+            f_string(73, privacy_encode("iPhone")), f_string(28, "3.0.0"), f_string(44, "2035000"),
+            f_varint(82, 1), f_varint(81, 1), f_varint(12, 1), f_string(75, privacy_encode("17.2")),
+            f_string(88, "hybrid-main-pb_1.0.386.1"), f_varint(63, 1), f_string(24, "1.0.3"),
+            f_varint(40, 0), f_double(39, 3.0), f_varint(38, 2556), f_varint(37, 1179),
+            f_string(42, "3.36.0"), f_string(56, ""), f_varint(57, 1), f_string(87, "jepgwebp"),
+            f_string(62, self.ua),
+        ])
 
+    def app_pos(self):
+        return (f_string(1, "02:00:00:00:00:00") + f_varint(2, 1) + f_string(3, "BD09LL")
+                + f_varint(6, 0) + f_string(7, ""))
+
+    def transmit(self):
+        return f_varint(6, 0) + f_string(4, "") + f_string(15, "Asia/Shanghai") + f_string(3, "")
+
+    def headers(self):
+        return {
+            "Cookie": ("DNARBBT=" + privacy_encode("iPhone") + ";CUID=" + self.cuid
+                       + ";ka=open;BAIDUCUID=" + privacy_encode(self.cuid) + ";need_cookie_decrypt=1;"),
+            "cuid": self.cuid,
+            "c3_aid": self.c3,
+            "User-Agent": self.ua,
+            "Connection": "Keep-Alive",
+            "cuid_gid": "",
+            "Charset": "UTF-8",
+            "cuid_galaxy2": self.cuid,
+            "Accept-Encoding": "identity",
+            "x_bd_data_type": "protobuf",
+            "client_logid": str(self.now),
+            "X-Bd-Traceid": "%032x" % random.getrandbits(128),
+            "Content-Type": "multipart/form-data; boundary=" + BOUNDARY,
+        }
+
+    def post(self, path, message):
+        body = (("--" + BOUNDARY + "\r\n"
+                 'Content-Disposition: form-data; name="data"; filename="file"' + "\r\n\r\n").encode()
+                + message + b"\r\n" + ("--" + BOUNDARY + "--\r\n").encode())
+        request = urllib.request.Request("https://tiebac.baidu.com/" + path, data=body,
+                                         headers=self.headers(), method="POST")
+        with urllib.request.urlopen(request, timeout=25, context=self.context) as response:
+            return response.read()
+
+    def check(self, name, path, message, note):
+        try:
+            raw = self.post(path, message)
+        except Exception as error:  # noqa: BLE001 - the point is to report it
+            print(f"  {name:24} HTTP FAIL  {type(error).__name__}")
+            return
+        top = parse(raw)
+        code, text = 0, ""
+        for field, _, value in top:
+            if field == 1:
+                for inner_field, _, inner in parse(value):
+                    if inner_field == 1:
+                        code = inner
+                    if inner_field == 2:
+                        text = inner.decode("utf-8", "ignore")
+        print(f"  {name:24} error_code={code:<8} {len(raw):>6}B  {note}"
+              + (f"  ({text})" if code else ""))
+
+
+def main():
+    client = Client()
+    common = client.common()
+
+    print("Oolong iOS 协议自检 → tiebac.baidu.com\n")
+
+    # 吧页面
+    forum_data = b"".join([
+        f_string(1, "孙笑川"), f_varint(2, 90), f_varint(3, 30), f_varint(8, 1),
+        f_varint(11, 1179), f_varint(12, 2556), f_double(13, 3.0), f_varint(14, 2), f_varint(15, 1),
+        f_string(16, "recom_flist"), f_varint(17, 0), f_varint(18, 0), f_varint(19, 0),
+        f_varint(23, 0), f_varint(27, 0), f_string(39, common), f_string(40, ""), f_varint(44, 0),
+        f_string(45, ""), f_varint(47, 0), f_varint(48, 0), f_varint(49, 1),
+        f_string(50, client.app_pos()), f_string(51, f_varint(1, 0) + f_varint(2, 1) + f_string(3, "")),
+        f_string(52, "2"), f_string(53, "-2"), f_varint(55, 0), f_varint(56, 3), f_varint(58, 0),
+        f_varint(59, 1), f_string(60, ""), f_string(61, ""),
+        f_string(62, '{"pre_ad_thread_count":0,"iadex":"","req_type":0,"floor_info":"","nad_core_version":"6.54.5"}'),
+        f_varint(63, 0), f_string(64, client.transmit()), f_string(65, ""), f_varint(66, 0),
+        f_string(67, "6051009916-1474920995"), f_double(68, 0.0), f_varint(69, 1), f_varint(70, 0),
+        f_string(72, ""), f_varint(73, 0), f_string(74, ""), f_string(75, ""), f_string(76, "%7B%7D"),
+        f_string(78, ""), f_varint(80, 0), f_string(82, ""), f_varint(84, 0), f_string(86, ""),
+        f_varint(87, 0), f_varint(88, 0), f_varint(89, 0), f_varint(90, 0), f_varint(91, 0),
+        f_varint(92, 1),
+    ])
+    client.check("c/f/frs/page", "c/f/frs/page?cmd=301001&format=protobuf",
+                 f_string(1, forum_data), "吧页面 thread_list")
+
+    # 帖子页
+    thread_data = b"".join([
+        f_varint(1, 0), f_varint(2, 0), f_varint(3, 0), f_varint(4, 11241864308), f_varint(5, 0),
+        f_varint(6, 0), f_varint(7, 0), f_varint(8, 1), f_varint(9, 4), f_varint(10, 0),
+        f_varint(13, 15), f_varint(14, 1179), f_varint(15, 2556), f_double(16, 3.0), f_varint(17, 2),
+        f_varint(18, 1), f_varint(20, 0), f_varint(21, 0), f_varint(23, 0), f_string(25, common),
+        f_varint(33, 0), f_varint(34, 0), f_varint(35, 0), f_string(50, ""), f_string(51, ""),
+        f_string(52, "10"), f_string(53, client.app_pos()), f_varint(54, 0), f_varint(56, 21841105),
+        f_varint(57, 0), f_string(58, f_varint(1, 0) + f_varint(2, 1) + f_varint(4, 1)),
+        f_varint(65, 0), f_varint(71, 0), f_varint(73, 0), f_varint(74, 1), f_varint(75, 2),
+        f_varint(76, 0), f_varint(78, 0), f_varint(80, 0), f_varint(81, 0), f_varint(82, 0),
+    ])
+    client.check("c/f/pb/page", "c/f/pb/page?cmd=302001&format=protobuf",
+                 f_string(1, thread_data), "帖子页 post_list")
+
+    # 吧详情（forum_id 1、common 2，与多数消息相反）
+    client.check("c/f/forum/getforumdetail", "c/f/forum/getforumdetail?cmd=303021&format=protobuf",
+                 f_string(1, f_varint(1, 21841105) + f_string(2, common)), "吧信息 RecommendForumInfo")
+
+    # 推荐流
+    personalized = b"".join([
+        f_string(1, common), f_varint(2, 0), f_varint(3, 0), f_varint(4, 1), f_varint(5, 0),
+        f_varint(6, 1), f_varint(7, 0), f_varint(8, 1179), f_varint(9, 2556), f_double(10, 3.0),
+        f_varint(11, 2), f_varint(22, 0), f_varint(23, 1), f_varint(26, 0), f_varint(27, 0),
+        f_varint(28, 1), f_string(29, ""), f_string(30, ""), f_string(36, client.app_pos()),
+        f_string(37, '{"pre_ad_thread_count":0,"iadex":"","req_type":0,"floor_info":"","nad_core_version":"6.54.5"}'),
+        f_string(38, client.transmit()), f_varint(40, 1), f_varint(44, 0), f_string(45, ""),
+        f_varint(46, 1),
+    ])
+    client.check("c/f/excellent/personalized",
+                 "c/f/excellent/personalized?cmd=309264&format=protobuf",
+                 f_string(1, personalized), "推荐流 thread_list")
+
+    # 热帖榜 / 话题榜
+    client.check("c/f/forum/hotThreadList", "c/f/forum/hotThreadList?cmd=309661&format=protobuf",
+                 f_string(1, f_string(1, common) + f_string(2, "1") + f_string(3, "all")), "热帖榜")
+    client.check("c/f/recommend/topicList", "c/f/recommend/topicList?cmd=309289&format=protobuf",
+                 f_string(1, f_string(1, common) + f_string(2, "newbang") + f_string(3, "all")
+                          + f_string(4, "0") + f_varint(5, 0)), "话题榜")
+
+    # 搜索联想
+    client.check("c/s/searchSug", "c/s/searchSug?cmd=309438&format=protobuf",
+                 f_string(1, f_string(1, common) + f_string(2, "原神") + f_string(3, "0")), "联想词")
+
+    # 个人主页 / 发帖（friend_uid 是必需的）
+    profile = (f_varint(3, 6995473927) + f_varint(1, 0) + f_varint(2, 1) + f_varint(4, 1)
+               + f_string(5, "") + f_varint(6, 1) + f_varint(7, 20) + f_varint(8, 1)
+               + f_string(9, common) + f_varint(10, 1179) + f_varint(11, 2556) + f_varint(12, 0)
+               + f_double(13, 3.0) + f_varint(14, 1) + f_varint(15, 1) + f_string(16, ""))
+    client.check("c/u/user/profile", "c/u/user/profile?cmd=303012&format=protobuf",
+                 f_string(1, profile), "个人主页")
+
+    userpost = (f_varint(1, 6995473927) + f_varint(2, 20) + f_varint(4, 1) + f_varint(5, 1)
+                + f_varint(26, 1) + f_string(27, common) + f_varint(29, 1179) + f_varint(30, 2556)
+                + f_double(31, 3.0) + f_varint(32, 1) + f_varint(33, 1))
+    client.check("c/u/feed/userpost", "c/u/feed/userpost?cmd=303002&format=protobuf",
+                 f_string(1, userpost), "用户主题")
+
+    print("\n全部 error_code=0 即为正常；非 0 时会附上服务器给的中文原因。")
+
+
+if __name__ == "__main__":
+    main()

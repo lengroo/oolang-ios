@@ -61,7 +61,7 @@ struct ForumHomeView: View {
                 ForumThreadListView(forumName: name)
             }
             .sheet(isPresented: $showLogin) {
-                LoginView().environmentObject(account)
+                WebLoginView().environmentObject(account)
             }
         }
     }

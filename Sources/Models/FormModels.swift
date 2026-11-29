@@ -1,0 +1,253 @@
+import Foundation
+
+/// Reads a JSON body into a dictionary without throwing, since these endpoints answer with
+/// loose JSON whose numeric fields are sometimes strings.
+enum JSONBody {
+    static func object(_ data: Data) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    static func string(_ any: Any?) -> String {
+        switch any {
+        case let value as String: return value
+        case let value as NSNumber: return value.stringValue
+        case let value as Double: return String(Int(value))
+        default: return ""
+        }
+    }
+
+    static func int(_ any: Any?) -> Int {
+        switch any {
+        case let value as String: return Int(value) ?? 0
+        case let value as NSNumber: return value.intValue
+        case let value as Double: return Int(value)
+        default: return 0
+        }
+    }
+
+    static func int64(_ any: Any?) -> Int64 {
+        switch any {
+        case let value as String: return Int64(value) ?? 0
+        case let value as NSNumber: return value.int64Value
+        case let value as Double: return Int64(value)
+        default: return 0
+        }
+    }
+
+    static func bool(_ any: Any?) -> Bool {
+        int(any) != 0
+    }
+
+    static func array(_ any: Any?) -> [[String: Any]] {
+        (any as? [[String: Any]]) ?? []
+    }
+}
+
+/// c/c/forum/sign
+struct SignResult {
+    let isSigned: Bool
+    let continuousDays: Int
+    let rank: Int
+    let bonusPoint: Int
+    let levelName: String
+    let allLevels: [(id: String, name: String, score: String)]
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let info = object["user_info"] as? [String: Any] ?? [:]
+        isSigned = JSONBody.int(info["is_sign_in"]) != 0
+        continuousDays = JSONBody.int(info["cont_sign_num"])
+        rank = JSONBody.int(info["user_sign_rank"])
+        bonusPoint = JSONBody.int(info["sign_bonus_point"])
+        levelName = JSONBody.string(info["level_name"])
+        allLevels = JSONBody.array(info["all_level_info"]).map {
+            (JSONBody.string($0["id"]), JSONBody.string($0["name"]), JSONBody.string($0["score"]))
+        }
+    }
+}
+
+/// c/c/forum/msign
+struct MultiSignResult {
+    let signedCount: Int
+    let failedCount: Int
+    let errorCodes: [String]
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        signedCount = JSONBody.array(object["sign_in_info"]).count
+        let failed = object["sign_in_fail_info"] as? [String: Any] ?? [:]
+        failedCount = failed.count
+        errorCodes = failed.keys.sorted()
+    }
+}
+
+/// c/f/forum/getforumlist — how many forums one-click sign-in covers.
+struct SignForumListResult {
+    let minLevel: Int
+    let stepNumber: Int
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        minLevel = JSONBody.int(object["level"])
+        stepNumber = JSONBody.int(object["msign_step_num"])
+    }
+}
+
+/// c/f/forum/forumGuide — the forums the account follows.
+struct FollowedForumsResult {
+    let forums: [ForumSummary]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        forums = JSONBody.array(object["forum_list"]).compactMap { item in
+            let id = JSONBody.int64(item["forum_id"])
+            let name = JSONBody.string(item["forum_name"])
+            guard id != 0 || !name.isEmpty else { return nil }
+            return ForumSummary(
+                id: id,
+                name: name,
+                avatar: JSONBody.string(item["avatar"]),
+                memberNum: JSONBody.int(item["member_num"]),
+                postNum: JSONBody.int(item["post_num"])
+            )
+        }
+        hasMore = JSONBody.bool(object["has_more"])
+    }
+}
+
+/// c/c/agree/opAgree
+struct AgreeResult {
+    let agreeCount: Int
+    let hasAgreed: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        agreeCount = JSONBody.int(object["agree_num"])
+        hasAgreed = JSONBody.int(object["has_agree"]) != 0 || JSONBody.bool(object["has_agree"])
+    }
+}
+
+/// c/f/post/threadstore
+struct ThreadStoreResult {
+    let threads: [ThreadSummary]
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        threads = JSONBody.array(object["thread_list"]).compactMap { item in
+            let id = JSONBody.int64(item["thread_id"])
+            guard id != 0 else { return nil }
+            return ThreadSummary(
+                id: id,
+                title: JSONBody.string(item["title"]),
+                replyNum: JSONBody.int(item["reply_num"]),
+                viewNum: JSONBody.int(item["view_num"]),
+                agreeNum: JSONBody.int(item["agree_num"]),
+                commentNum: 0,
+                createTime: JSONBody.int(item["create_time"]),
+                isTop: false,
+                isGood: JSONBody.bool(item["is_good"]),
+                author: nil,
+                abstracts: [],
+                forumId: JSONBody.int64(item["forum_id"]),
+                forumName: JSONBody.string(item["forum_name"])
+            )
+        }
+    }
+}
+
+/// c/u/user/getUserBlackInfo
+struct BlackInfo {
+    let follow: Bool
+    let interact: Bool
+    let chat: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let perms = object["permissions"] as? [String: Any] ?? [:]
+        follow = JSONBody.bool(perms["follow"])
+        interact = JSONBody.bool(perms["interact"])
+        chat = JSONBody.bool(perms["chat"])
+    }
+}
+
+/// c/f/ueg/checkjubao
+struct ReportCheckResult {
+    struct Reason {
+        let id: Int
+        let text: String
+    }
+
+    let reasons: [Reason]
+    let canReport: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let info = object["info"] as? [String: Any] ?? object
+        reasons = JSONBody.array(info["jubao_reason"] ?? info["reason_list"]).map {
+            Reason(id: JSONBody.int($0["id"]), text: JSONBody.string($0["text"]))
+        }
+        canReport = object["error_code"] == nil || JSONBody.int(object["error_code"]) == 0
+    }
+}
+
+/// c/s/msg
+struct ReminderResult {
+    let replyMe: Int
+    let atMe: Int
+    let agreeMe: Int
+    let fans: Int
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let counts = object["message_count"] as? [String: Any] ?? object
+        replyMe = JSONBody.int(counts["replyme"] ?? counts["reply"])
+        atMe = JSONBody.int(counts["atme"] ?? counts["at"])
+        agreeMe = JSONBody.int(counts["agreeme"] ?? counts["agree"])
+        fans = JSONBody.int(counts["fans"])
+    }
+}
+
+/// c/u/feed/replyme and c/u/feed/atme: a page of the messages, each naming a post.
+struct FeedResult {
+    struct Item {
+        let id: Int64
+        let threadId: Int64
+        let postId: Int64
+        let forumId: Int64
+        let forumName: String
+        let threadTitle: String
+        let content: String
+        let userName: String
+        let portrait: String
+        let time: Int
+        let isFloor: Bool
+    }
+
+    let items: [Item]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let list = JSONBody.array(object["data"] ?? object["list"] ?? object["post_list"])
+        items = list.compactMap { item in
+            let threadId = JSONBody.int64(item["thread_id"])
+            guard threadId != 0 else { return nil }
+            let user = item["user"] as? [String: Any] ?? [:]
+            return Item(
+                id: JSONBody.int64(item["id"]),
+                threadId: threadId,
+                postId: JSONBody.int64(item["post_id"]),
+                forumId: JSONBody.int64(item["forum_id"]),
+                forumName: JSONBody.string(item["forum_name"]),
+                threadTitle: JSONBody.string(item["title"]),
+                content: JSONBody.string(item["content"]),
+                userName: JSONBody.string(user["user_name"] ?? item["user_name"]),
+                portrait: JSONBody.string(user["portrait"] ?? item["user_portrait"]),
+                time: JSONBody.int(item["time"]),
+                isFloor: JSONBody.int(item["is_floor"]) == 1
+            )
+        }
+        hasMore = JSONBody.bool(object["has_more"])
+    }
+}

@@ -1,0 +1,133 @@
+import SwiftUI
+
+/// 回复我的 / @我的 / 赞我的, from c/u/feed/replyme, atme and agreeme.
+struct MessageView: View {
+    enum Mode: String, CaseIterable {
+        case replyMe = "回复我的"
+        case atMe = "@我的"
+        case agreeMe = "赞我的"
+    }
+
+    var mode: Mode = .replyMe
+
+    @State private var selected: Mode = .replyMe
+    @State private var feeds: [FeedResult.Item] = []
+    @State private var agrees: [AgreeMeItem] = []
+    @State private var page = 0
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    init(mode: Mode = .replyMe) {
+        self.mode = mode
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("类型", selection: $selected) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+            }
+
+            if let errorMessage {
+                Section {
+                    ErrorBanner(message: errorMessage) { Task { await reload() } }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
+
+            if isLoading && feeds.isEmpty && agrees.isEmpty {
+                LoadingRow()
+            }
+
+            if selected == .agreeMe {
+                ForEach(agrees) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            AvatarView(url: item.agreeer?.portraitURL, name: item.agreeer?.displayName ?? "?", size: 28)
+                            Text(item.agreeer?.displayName ?? "有人")
+                                .font(.footnote.weight(.medium))
+                            Text("赞了你").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                            Spacer()
+                            Text(item.createdDate.relativeDescription)
+                                .font(.caption2)
+                                .foregroundStyle(OolongTheme.secondaryText)
+                        }
+                        if let thread = item.thread {
+                            Text(thread.title).font(.subheadline).lineLimit(2)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            } else {
+                ForEach(feeds, id: \.id) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            AvatarView(url: TiebaUser.portraitURL(item.portrait), name: item.userName, size: 28)
+                            Text(item.userName).font(.footnote.weight(.medium))
+                            Spacer()
+                            Text(Date(timeIntervalSince1970: TimeInterval(item.time)).relativeDescription)
+                                .font(.caption2)
+                                .foregroundStyle(OolongTheme.secondaryText)
+                        }
+                        Text(item.threadTitle).font(.subheadline).lineLimit(1)
+                        Text(item.content)
+                            .font(.caption)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                            .lineLimit(3)
+                        Text(item.forumName).font(.caption2).foregroundStyle(OolongTheme.secondaryText)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            if !isLoading && !(feeds.isEmpty && agrees.isEmpty) {
+                Button("加载更多") { Task { await loadMore() } }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .navigationTitle(mode.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { selected = mode }
+        .task { await reload() }
+        .onChange(of: selected) { _ in Task { await reload() } }
+        .refreshable { await reload() }
+    }
+
+    private func reload() async {
+        page = 0
+        feeds = []
+        agrees = []
+        await loadMore()
+    }
+
+    private func loadMore() async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let next = page + 1
+            switch selected {
+            case .replyMe:
+                let result = try await FormAPI.shared.replyMe(page: next)
+                feeds.append(contentsOf: result.items)
+                page = next
+            case .atMe:
+                let result = try await FormAPI.shared.atMe(page: next)
+                feeds.append(contentsOf: result.items)
+                page = next
+            case .agreeMe:
+                let last = agrees.last?.thread?.id ?? 0
+                let result = try await ProtobufAPI.shared.agreeMe(after: last)
+                agrees.append(contentsOf: result.items)
+                page = next
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

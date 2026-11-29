@@ -1,17 +1,16 @@
 import Foundation
 
-/// The endpoints the iOS port uses, mirroring ForumRemoteDataSource.kt, ThreadRemoteDataSource.kt,
-/// PostRemoteDataSource.kt and AccountRemoteDataSource.kt in the Android app: the same paths, the
-/// same message fields, the same values.
+/// The endpoints the app uses, mirroring the Android app's RemoteDataSources: the same paths, the
+/// same message fields, the same values. This façade keeps the forum and thread pages plus
+/// posting, and hands everything else to FormAPI, ProtobufAPI and AccountAPI.
 final class OolongAPI {
     static let shared = OolongAPI()
 
     let client: TiebaClient
     private let params: CommonParams
     private var pageRequests = 0
-    private var threadListRequests = 0
 
-    init(client: TiebaClient = TiebaClient()) {
+    init(client: TiebaClient = .shared) {
         self.client = client
         self.params = client.params
     }
@@ -21,15 +20,13 @@ final class OolongAPI {
     /// c/f/frs/page?cmd=301001&format=protobuf — a forum's threads.
     ///
     /// @param sortType 0 reply time, 1 newest, 2 hottest
-    /// @param loadType 1 for the first page, 2 for a refresh, 3 for loading more — the client's own
-    ///   numbering, as it sends it
+    /// @param loadType 1 for the first page, 2 for a refresh, 3 for loading more
     func forumPage(forumName: String, page: Int, sortType: Int = 0, loadType: Int = 1) async throws -> ForumPage {
         pageRequests += 1
         let encodedName = KwEncoder.encode(forumName)
         let device = params.deviceIdentity
         var request = ProtoWriter()
         var data = ProtoWriter()
-        // FrsPageRequestData, field numbers as the 22.10 client writes them.
         data.string(1, encodedName)
         data.int32(2, 90)
         data.int32(3, 30)
@@ -112,8 +109,7 @@ final class OolongAPI {
         page: Int,
         seeLz: Bool = false,
         sortType: Int = 0,
-        lastPostId: Int64 = 0,
-        onlyAuthor: Bool = false
+        lastPostId: Int64 = 0
     ) async throws -> ThreadPage {
         let device = params.deviceIdentity
         var request = ProtoWriter()
@@ -143,7 +139,7 @@ final class OolongAPI {
         data.int32(35, 0)
         data.string(50, "")
         data.string(51, "")
-        data.string(52, onlyAuthor ? "1" : "10")
+        data.string(52, "10")
         data.message(53, params.appPos())
         data.int32(54, 0)
         data.int64(56, forumId)
@@ -205,9 +201,6 @@ final class OolongAPI {
     // MARK: - Posting
 
     /// c/c/post/add?cmd=309731&format=protobuf — a reply, or a thread's first post.
-    ///
-    /// The business fields are the ones PostRepository.toRequest sends, and the multipart body
-    /// carries the message task form parameters signed with sign only.
     func addPost(
         threadId: Int64,
         forumId: Int64,
@@ -236,7 +229,7 @@ final class OolongAPI {
         data.string(19, content)
         if let replyToUserId, postId != nil { data.string(20, String(replyToUserId)) }
         data.string(26, String(forumId))
-        data.string(28, postId == nil ? "" : "") // v_fid, left empty for a new thread
+        data.string(28, "")
         data.string(30, forumName)
         data.string(31, "0")
         data.string(45, String(threadId))
@@ -263,44 +256,47 @@ final class OolongAPI {
         return PbDecode.addPost(bytes)
     }
 
-    // MARK: - Account
+    // MARK: - 图片上传 c/s/uploadPicture
 
-    /// c/u/user/getuserinfo?cmd=303024&format=protobuf — who the session belongs to.
-    func userInfo(uid: Int64? = nil) async throws -> TiebaUser? {
-        var request = ProtoWriter()
-        var data = ProtoWriter()
-        data.message(1, params.commonRequest(.proto))
-        if let uid { data.int64(2, uid) }
-        data.int32(3, Int32(params.deviceIdentity.screenWidth))
-        request.message(1, data.data)
-        let bytes = try await client.postProtobuf(.proto, path: "c/u/user/getuserinfo?cmd=303024&format=protobuf", message: request.data, fields: params.stokenField())
-        return PbDecode.userInfo(bytes)
-    }
+    /// One chunk of a picture upload; the fields are signed, the file part is not.
+    func uploadPictureChunk(
+        resourceId: String,
+        chunkNo: Int,
+        isFinish: Bool,
+        size: Int,
+        width: Int,
+        height: Int,
+        saveOrigin: Bool,
+        watermark: Int,
+        forumName: String,
+        bytes: [UInt8]
+    ) async throws -> (picId: String, url: String, width: Int, height: Int) {
+        var fields: [(String, String)] = [
+            ("alt", "json"),
+            ("resourceId", resourceId),
+            ("chunkNo", String(chunkNo)),
+            ("isFinish", isFinish ? "1" : "0"),
+            ("is_bjh", "0"),
+            ("size", String(size)),
+            ("width", String(width)),
+            ("height", String(height)),
+            ("groupId", "1"),
+            ("saveOrigin", saveOrigin ? "1" : "0"),
+            ("pic_water_type", String(watermark)),
+        ]
+        if watermark == 1, let name = params.session?.userName { fields.append(("user_name", name)) }
+        if watermark == 2, !forumName.isEmpty { fields.append(("forum_name", forumName)) }
+        if !forumName.isEmpty { fields.append(("small_flow_fname", forumName)) }
 
-    /// Signs in with a BDUSS copied out of a browser or another client, which is what a
-    /// third-party client can do without the account's password.
-    func signIn(bduss: String, stoken: String?) async throws -> TiebaUser {
-        let trimmed = bduss.trimmingCharacters(in: .whitespacesAndNewlines)
-        SessionStore.shared.save(Session(bduss: trimmed, stoken: stoken, zid: nil, uid: "", userName: "", portrait: "", tbs: nil))
-        do {
-            guard let user = try await userInfo() else {
-                throw TiebaClientError.unreadable("没有返回用户信息")
-            }
-            let session = Session(
-                bduss: trimmed,
-                stoken: stoken,
-                zid: nil,
-                uid: String(user.id),
-                userName: user.name,
-                portrait: user.portrait,
-                tbs: SessionStore.shared.session?.tbs
-            )
-            SessionStore.shared.save(session)
-            return user
-        } catch {
-            SessionStore.shared.clear()
-            throw error
-        }
+        let data = try await client.postMultipart(.form, path: "c/s/uploadPicture", fields: fields, fileField: "chunk", file: bytes)
+        let object = JSONBody.object(data)
+        let info = object["info"] as? [String: Any] ?? [:]
+        return (
+            JSONBody.string(info["pic_id"] ?? object["pic_id"]),
+            JSONBody.string(info["pic_url"] ?? object["pic_url"]),
+            JSONBody.int(info["width"]),
+            JSONBody.int(info["height"])
+        )
     }
 }
 

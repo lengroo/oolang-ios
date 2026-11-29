@@ -146,6 +146,67 @@ struct ForumPage {
     let page: PageInfo
 }
 
+
+/// What a user profile page shows, from c/u/user/profile.
+struct UserProfile {
+    let user: TiebaUser?
+    let isFriend: Bool
+    let posts: [UserPostItem]
+}
+
+/// One thread or reply on a user page, from tieba.PostInfoList.
+struct UserPostItem: Identifiable {
+    let forumId: Int64
+    let threadId: Int64
+    let postId: Int64
+    let isThread: Bool
+    let createTime: Int
+    let forumName: String
+    let title: String
+    let contents: [RichContent]
+    let replyNum: Int
+    let agreeNum: Int
+
+    var id: Int64 { postId != 0 ? postId : threadId }
+    var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
+    var text: String {
+        contents.map { $0.type == 3 ? "[图片]" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// A page of what a user posted, from c/u/feed/userpost.
+struct UserPostPage {
+    let items: [UserPostItem]
+    let hidePost: Bool
+}
+
+/// One like on one of the account posts, from AgreeMeResponseData.
+struct AgreeMeItem: Identifiable {
+    let thread: ThreadSummary?
+    let time: Int
+    let type: Int
+    let agreeer: TiebaUser?
+
+    var id: String { "\(thread?.id ?? 0)-\(agreeer?.id ?? 0)-\(time)" }
+    var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(time)) }
+}
+
+struct AgreeMePage {
+    let items: [AgreeMeItem]
+    let hasMore: Bool
+}
+
+/// A hot topic, from tieba.RecommendTopicList or TopicList.
+struct HotTopic: Identifiable, Hashable {
+    let id: Int64
+    let name: String
+    let discussCount: Int
+    let description: String
+    let picture: String
+
+    var pictureURL: URL? { picture.isEmpty ? nil : URL(string: picture) }
+}
+
 /// What came back from posting a reply.
 struct AddPostResult {
     let postId: Int64

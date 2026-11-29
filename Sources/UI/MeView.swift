@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The account tab: who is signed in, and the way out.
+/// The account tab: who is signed in, the accounts kept on the device, unread counts and the way out.
 struct MeView: View {
     @EnvironmentObject private var account: AccountModel
     @State private var showLogin = false
@@ -10,22 +10,89 @@ struct MeView: View {
             List {
                 Section {
                     if account.isSignedIn {
-                        HStack(spacing: 12) {
-                            AvatarView(url: account.user?.portraitURL, name: account.user?.displayName ?? "我", size: 48)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(account.user?.displayName ?? account.session?.userName ?? "已登录")
-                                    .font(.headline)
-                                if let level = account.user?.level, level > 0 {
-                                    Text("等级 \(level)").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                        NavigationLink {
+                            UserProfileView(uid: account.session?.uidValue ?? 0)
+                        } label: {
+                            HStack(spacing: 12) {
+                                AvatarView(url: account.user?.portraitURL ?? account.session?.portraitURL, name: account.user?.displayName ?? account.session?.displayName ?? "我", size: 48)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(account.user?.displayName ?? account.session?.displayName ?? "已登录")
+                                        .font(.headline)
+                                    if let level = account.user?.level, level > 0 {
+                                        Text("等级 \(level)").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                                    }
                                 }
                             }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.vertical, 4)
                     } else {
                         Button {
                             showLogin = true
                         } label: {
                             Label("登录", systemImage: "person.crop.circle.badge.plus")
+                        }
+                    }
+                }
+
+                if account.isSignedIn {
+                    Section("消息") {
+                        NavigationLink {
+                            MessageView()
+                        } label: {
+                            LabeledContent {
+                                Text(String(account.reminder?.replyMe ?? 0))
+                            } label: {
+                                Label("回复我的", systemImage: "bubble.left")
+                            }
+                        }
+                        NavigationLink {
+                            MessageView(mode: .atMe)
+                        } label: {
+                            LabeledContent {
+                                Text(String(account.reminder?.atMe ?? 0))
+                            } label: {
+                                Label("@我的", systemImage: "at")
+                            }
+                        }
+                        NavigationLink {
+                            MessageView(mode: .agreeMe)
+                        } label: {
+                            LabeledContent {
+                                Text(String(account.reminder?.agreeMe ?? 0))
+                            } label: {
+                                Label("赞我的", systemImage: "hand.thumbsup")
+                            }
+                        }
+                    }
+
+                    Section("我的") {
+                        NavigationLink {
+                            FollowedForumsView()
+                        } label: {
+                            Label("关注的吧", systemImage: "list.bullet")
+                        }
+                        NavigationLink {
+                            ThreadStoreView()
+                        } label: {
+                            Label("我的收藏", systemImage: "bookmark")
+                        }
+                    }
+
+                    if account.accounts.count > 1 {
+                        Section("切换账号") {
+                            ForEach(account.accounts) { item in
+                                Button {
+                                    account.switchTo(item.id)
+                                } label: {
+                                    HStack {
+                                        Text(item.displayName)
+                                        Spacer()
+                                        if item.id == account.session?.id {
+                                            Image(systemName: "checkmark").foregroundStyle(OolongTheme.accent)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -49,7 +116,7 @@ struct MeView: View {
             }
             .navigationTitle("我的")
             .sheet(isPresented: $showLogin) {
-                LoginView().environmentObject(account)
+                WebLoginView().environmentObject(account)
             }
             .task {
                 await account.refreshUser()

@@ -90,3 +90,25 @@ pb ok: posts 4 thread 1
 4. 消息中心 `c/u/feed/replyme`、`atme`（protobuf，照 `MessageService` 抄）
 5. 图片上传 `c/s/uploadPicture`（multipart，图片压缩用 ImageIO）
 6. 本地缓存：SQLite（`GRDB` 或 `SQLite3`）替代 Room
+## 六、全量移植时踩到的字段号差异（已修正）
+
+| 接口 | 坑 |
+|---|---|
+| `c/f/forum/getforumdetail` | 请求里 `forum_id = 1`、`common = 2`（与多数消息相反）；响应 `forum_info` 是 `tieba.RecommendForumInfo`，字段号也另一套：avatar 1、forum_id 2、forum_name 3、is_like 4、member_count 5、thread_count 6、slogan 7 |
+| `c/f/excellent/personalized` | 请求字段号按 `Personalized.proto`：common 1、tag_code 2、need_tags 3、load_type 4、page_thread_count 5、pn 6、sug_count 7、scr_w 8、scr_h 9、scr_dip 10、q_type 11、need_forumlist 22、new_net_type 23、pre_ad_thread_count 26、new_install 27、request_times 28、invoke_source 29、ad_context_list 30、app_pos 36、ad_ext_params 37、app_transmit_data 38、is_newfeed 40、is_new_user 44、ad_external_info 45、cache_column_style 46；响应 `thread_list = 2`（不是 frs/page 的 7） |
+| `c/u/user/profile` | 看别人的主页必须带 `friend_uid = 3`，只给 `uid = 1` 会返回 `300003 加载数据失败`；自己的主页给 `uid` 即可 |
+| `c/f/frs/page` | `is_newfrs = 1` 会返回新 feed 结构（`page_data`，字段 126），要整套 `FeedLayout`；发 0 直接拿传统 `thread_list`（字段 7） |
+
+## 七、登录为什么这样实现
+
+上游 `LoginPage.kt` 用 WebView 打开 passport 页，`LoginWebViewClient` 在
+`onPageStarted`/`onPageFinished` 里判断 URL 是否落到 `tieba.baidu.com/index/tbwise/`，
+是的话从**同一个 webview 的 cookie** 里读 BDUSS/STOKEN/BAIDUID，`stopLoading()` 拦住
+后面那一跳，再调 `c/s/login`。
+
+iOS 用 `WKWebView` + `WKNavigationDelegate` 的
+`didStartProvisionalNavigation`/`didFinish` 做同一件事，
+`WKWebsiteDataStore.getAllCookies` 取 cookie（按 host 后缀匹配 `.baidu.com`），
+拿到后同样停止加载、交给 `AccountAPI.completeLogin`。
+关键细节：登录页用 `WKWebsiteDataStore.nonPersistent()`，否则已登录的账号会让
+passport 直接跳走，读不到新凭据。

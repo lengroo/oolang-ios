@@ -1,0 +1,57 @@
+import SwiftUI
+
+/// 我的收藏, from c/f/post/threadstore.
+struct ThreadStoreView: View {
+    @State private var threads: [ThreadSummary] = []
+    @State private var page = 0
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            if let errorMessage {
+                ErrorBanner(message: errorMessage) { Task { await reload() } }
+            }
+            if threads.isEmpty && isLoading { LoadingRow() }
+            ForEach(threads) { thread in
+                NavigationLink {
+                    ThreadDetailView(thread: thread, forumName: thread.forumName)
+                } label: {
+                    ThreadRowView(thread: thread)
+                }
+                .task {
+                    if thread.id == threads.last?.id { await loadMore() }
+                }
+            }
+            if !threads.isEmpty && !isLoading {
+                Button("加载更多") { Task { await loadMore() } }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .navigationTitle("我的收藏")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await reload() }
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        page = 0
+        threads = []
+        await loadMore()
+    }
+
+    private func loadMore() async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let next = page + 1
+            let result = try await FormAPI.shared.threadStore(page: next)
+            let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
+            threads.append(contentsOf: fresh)
+            page = next
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

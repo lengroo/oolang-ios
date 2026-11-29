@@ -12,6 +12,10 @@ struct ForumThreadListView: View {
     @State private var errorMessage: String?
     @State private var sortType = 0
 
+    init(forumName: String) {
+        self.forumName = forumName
+    }
+
     var body: some View {
         List {
             if let forum {

@@ -1,28 +1,71 @@
 # Oolong iOS（乌龙 iOS 移植）
 
 把 [HuanCheng65/Oolong](https://github.com/HuanCheng65/Oolong)（Android 第三方贴吧客户端，Kotlin +
-Compose）的核心能力搬到 iOS：同一套贴吧 HTTP／protobuf 协议、同样的签名参数、同一批接口，
-界面用 SwiftUI 重写。
+Compose）搬到 iOS：**同一套贴吧 HTTP／protobuf 协议**、同样的签名与隐私编码、同一批接口，
+界面用 SwiftUI 重写。登录与上游一致（Baidu passport 网页登录 + cookie 回传），其余功能全量移植。
 
-- 协议层：`Sources/Core`、`Sources/API` —— 对照 `core/network` 的 Kotlin 实现逐字段移植
-- 模型层：`Sources/Models` —— 手写 protobuf 解码，不引第三方依赖
-- 界面层：`Sources/UI` —— 逛吧、帖子列表、帖子详情（楼中楼展开）、回复、登录、我的
+## 已完成
+
+| 能力 | 说明 |
+|---|---|
+| 登录 | wappass 网页登录，监听跳转 `tieba.baidu.com/index/tbwise/` 取 BDUSS/STOKEN/BAIDUID → `c/s/login` → `c/s/sync` |
+| 多账号 | 账号列表、切换、退出 |
+| 逛吧 | 吧名搜索、最近逛过、帖子列表（回复时间/发帖时间/热度）、分页 |
+| 帖子页 | 正序/倒序/热门、只看楼主、楼中楼展开、点赞、收藏、举报、删帖 |
+| 回复 | 发主题/回复楼层/楼中楼 |
+| 发现 | 推荐流、关注流、热帖榜、话题榜 |
+| 搜索 | 联想词 + 帖子/吧/用户三个结果页 |
+| 消息 | 回复我的、@我的、赞我的，未读角标 |
+| 我的 | 资料、关注吧（含一键签到）、收藏、黑名单接口 |
+| 个人主页 | 资料、主题/回复列表、关注/取关 |
+
+协议自检（不依赖 Xcode，直连服务器）：
+
+```
+$ python3 tools/verify_protocol.py
+  c/f/frs/page             error_code=0        150225B  吧页面 thread_list
+  c/f/pb/page              error_code=0         58817B  帖子页 post_list
+  c/f/forum/getforumdetail error_code=0          5913B  吧信息 RecommendForumInfo
+  c/f/excellent/personalized error_code=0       236050B  推荐流 thread_list
+  c/f/forum/hotThreadList  error_code=0         10397B  热帖榜
+  c/f/recommend/topicList  error_code=0         10081B  话题榜
+  c/s/searchSug            error_code=0          1427B  联想词
+  c/u/user/profile         error_code=0          5069B  个人主页
+  c/u/feed/userpost        error_code=0         25179B  用户主题
+```
+
+## 目录
+
+```
+Sources/
+├── Core/Protobuf/     手写 protobuf 读写（ProtoReader / ProtoWriter）
+├── Core/Network/      设备身份、公共参数、签名、隐私编码、multipart、HTTP 客户端、网页登录
+├── Models/            模型与响应解码
+├── API/               OolongAPI（吧页/帖子页/发帖/上传）、FormAPI、ProtobufAPI、AccountAPI
+├── UI/                逛吧、帖子、回复、发现、搜索、消息、我的、个人主页、网页登录
+└── App/               入口与五个 tab
+Resources/             Info.plist、Assets（1024 图标）
+tools/verify_protocol.py  免 Xcode 的协议自检
+MIGRATION.md           逐项对照上游的迁移清单
+PORTING.md             协议移植细节
+```
 
 ## 出 ipa
 
-iPhone 的包只能在 macOS 上用 Xcode 编出来（本机是 proot Linux）。两条路：
+iPhone 的包只能在 macOS 上用 Xcode 编（本机是 proot Linux）。
 
-1. **GitHub Actions**：把目录推成仓库，`.github/workflows/ios.yml` 在 macos-14 上跑
-   `xcodegen` + `xcodebuild archive`，产出未签名 `Oolong-unsigned.ipa` 作为 artifact。
+1. **GitHub Actions**：推仓库，`.github/workflows/ios.yml` 在 macos-14 上
+   `xcodegen` + `xcodebuild archive`（`CODE_SIGNING_ALLOWED=NO`），产出未签名
+   `Oolong-unsigned.ipa` artifact。
 2. **自己的 Mac**：`brew install xcodegen && ./scripts/build_ipa.sh`。
 
-拿到未签名 ipa 后在手机上重签：
+手机上重签：
 
 ```bash
 ./scripts/sign_ipa.sh Oolong-unsigned.ipa cert.p12 证书密码 app.mobileprovision
 ```
 
-装法见 `/root/workspace/ipa-sign/README.md`（TrollStore，或证书 + OTA）。
+装法见 `/root/workspace/ipa-sign/README.md`（TrollStore 或证书 + OTA）。
 
 ## 用 Xcode 打开
 
@@ -30,5 +73,4 @@ iPhone 的包只能在 macOS 上用 Xcode 编出来（本机是 proot Linux）�
 xcodegen generate && open Oolong.xcodeproj
 ```
 
-Bundle id 默认 `oolong.client`，签名时会被换成证书允许的 id。详细移植说明见
-[PORTING.md](PORTING.md)。
+Bundle id 默认 `oolong.client`，签名时换成证书允许的 id。

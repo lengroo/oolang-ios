@@ -1,0 +1,427 @@
+import Foundation
+
+extension PbDecode {
+    // MARK: - 吧详情 c/f/forum/getforumdetail
+
+    /// GetForumDetailResponse: error 1, data 2; data.forum_info 1 is a tieba.RecommendForumInfo,
+    /// whose field numbers differ from frsPage.ForumInfo: avatar 1, forum_id 2, forum_name 3,
+    /// is_like 4, member_count 5, thread_count 6, slogan 7.
+    static func forumDetailResponse(_ bytes: [UInt8]) -> ForumDetail? {
+        var reader = ProtoReader(bytes)
+        var result: ForumDetail?
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    if nested.field == 1, nested.wire == .lengthDelimited {
+                        result = recommendForumInfo(inner.readBytes())
+                    } else {
+                        inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return result
+    }
+
+    /// tieba.RecommendForumInfo.
+    static func recommendForumInfo(_ bytes: [UInt8]) -> ForumDetail {
+        var reader = ProtoReader(bytes)
+        var avatar = ""
+        var id: Int64 = 0
+        var name = ""
+        var isLike = false
+        var memberCount = 0
+        var threadCount = 0
+        var slogan = ""
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): avatar = reader.readString()
+            case (2, .varint): id = reader.readUInt64()
+            case (3, .lengthDelimited): name = reader.readString()
+            case (4, .varint): isLike = reader.readUInt32() != 0
+            case (5, .varint): memberCount = Int(reader.readUInt32())
+            case (6, .varint): threadCount = Int(reader.readUInt32())
+            case (7, .lengthDelimited): slogan = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return ForumDetail(
+            id: id, name: name, userLevel: 0, levelName: "",
+            memberNum: memberCount, postNum: threadCount, threadNum: threadCount,
+            avatar: avatar, slogan: slogan, isLike: isLike
+        )
+    }
+
+    /// ForumRuleDetailResponseData: rule 1 (title 1, content 2).
+    static func forumRuleText(_ bytes: [UInt8]) -> String {
+        var reader = ProtoReader(bytes)
+        var title = ""
+        var content = ""
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    if nested.field == 1, nested.wire == .lengthDelimited {
+                        var rule = ProtoReader(inner.readBytes())
+                        while let leaf = rule.nextTag() {
+                            switch (leaf.field, leaf.wire) {
+                            case (1, .lengthDelimited): title = rule.readString()
+                            case (2, .lengthDelimited): content = rule.readString()
+                            default: rule.skip(leaf.wire)
+                            }
+                        }
+                    } else {
+                        inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return [title, content].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    // MARK: - 用户主页 c/u/user/profile
+
+    /// ProfileResponseData: user 1, tainfo 3, post_list 4.
+    static func userProfile(_ bytes: [UInt8]) -> UserProfile {
+        var reader = ProtoReader(bytes)
+        var user: TiebaUser?
+        var isFriend = false
+        var posts: [UserPostItem] = []
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    switch (nested.field, nested.wire) {
+                    case (1, .lengthDelimited): user = self.user(inner.readBytes())
+                    case (3, .lengthDelimited):
+                        var ta = ProtoReader(inner.readBytes())
+                        while let leaf = ta.nextTag() {
+                            if leaf.field == 7, leaf.wire == .varint { isFriend = ta.readInt32() != 0 } else { ta.skip(leaf.wire) }
+                        }
+                    case (4, .lengthDelimited): posts.append(userPostItem(inner.readBytes()))
+                    default: inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return UserProfile(user: user, isFriend: isFriend, posts: posts)
+    }
+
+    /// tieba.PostInfoList — one thread or reply on a user page.
+    static func userPostItem(_ bytes: [UInt8]) -> UserPostItem {
+        var reader = ProtoReader(bytes)
+        var forumId: Int64 = 0
+        var threadId: Int64 = 0
+        var postId: Int64 = 0
+        var isThread = false
+        var createTime = 0
+        var forumName = ""
+        var title = ""
+        var contents: [RichContent] = []
+        var replyNum = 0
+        var agreeNum = 0
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): forumId = reader.readUInt64()
+            case (2, .varint): threadId = reader.readUInt64()
+            case (3, .varint): postId = reader.readUInt64()
+            case (4, .varint): isThread = reader.readUInt32() != 0
+            case (5, .varint): createTime = Int(reader.readUInt32())
+            case (6, .lengthDelimited): forumName = reader.readString()
+            case (7, .lengthDelimited): title = reader.readString()
+            case (8, .lengthDelimited): contents.append(userPostContent(reader.readBytes()))
+            case (17, .varint): replyNum = Int(reader.readUInt32())
+            case (37, .varint): agreeNum = Int(reader.readInt32())
+            default: reader.skip(tag.wire)
+            }
+        }
+        return UserPostItem(
+            forumId: forumId, threadId: threadId, postId: postId, isThread: isThread,
+            createTime: createTime, forumName: forumName, title: title,
+            contents: contents, replyNum: replyNum, agreeNum: agreeNum
+        )
+    }
+
+    /// tieba.PostInfoContent — a run of a user post.
+    static func userPostContent(_ bytes: [UInt8]) -> RichContent {
+        var reader = ProtoReader(bytes)
+        var type = 0
+        var text = ""
+        var src = ""
+        var bigSrc = ""
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): type = Int(reader.readInt32())
+            case (2, .lengthDelimited): text = reader.readString()
+            case (4, .lengthDelimited): src = reader.readString()
+            case (6, .lengthDelimited): bigSrc = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return RichContent(type: type, text: text, link: "", src: src, bigSrc: bigSrc, width: 0, height: 0)
+    }
+
+    /// UserPostResponseData: post_list 1, hide_post 2.
+    static func userPostPage(_ bytes: [UInt8]) -> UserPostPage {
+        var reader = ProtoReader(bytes)
+        var items: [UserPostItem] = []
+        var hidePost = false
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    switch (nested.field, nested.wire) {
+                    case (1, .lengthDelimited): items.append(userPostItem(inner.readBytes()))
+                    case (2, .varint): hidePost = inner.readUInt32() != 0
+                    default: inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return UserPostPage(items: items, hidePost: hidePost)
+    }
+
+    // MARK: - 关注吧 c/f/forum/like
+
+    /// LikedForumsResponse: data 2 (forum_list 1).
+    static func likedForums(_ bytes: [UInt8]) -> [ForumSummary] {
+        var reader = ProtoReader(bytes)
+        var forums: [ForumSummary] = []
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    if nested.field == 1, nested.wire == .lengthDelimited {
+                        forums.append(simpleForum(inner.readBytes()))
+                    } else {
+                        inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return forums
+    }
+
+    // MARK: - 赞我 c/u/feed/agreeme
+
+    /// AgreeMeResponseData: has_more 1, agree_list 2 (thread_info 1, time 4, type 6, agreeer 8).
+    static func agreeMe(_ bytes: [UInt8]) -> AgreeMePage {
+        var reader = ProtoReader(bytes)
+        var hasMore = false
+        var items: [AgreeMeItem] = []
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    if nested.field == 2, nested.wire == .lengthDelimited {
+                        var item = ProtoReader(inner.readBytes())
+                        var thread: ThreadSummary?
+                        var time = 0
+                        var type = 0
+                        var agreeer: TiebaUser?
+                        while let leaf = item.nextTag() {
+                            switch (leaf.field, leaf.wire) {
+                            case (1, .lengthDelimited): thread = self.thread(item.readBytes())
+                            case (4, .varint): time = Int(item.readUInt32())
+                            case (6, .varint): type = Int(item.readInt32())
+                            case (8, .lengthDelimited): agreeer = user(item.readBytes())
+                            default: item.skip(leaf.wire)
+                            }
+                        }
+                        items.append(AgreeMeItem(thread: thread, time: time, type: type, agreeer: agreeer))
+                    } else if nested.field == 1, nested.wire == .varint {
+                        hasMore = inner.readInt32() != 0
+                    } else {
+                        inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return AgreeMePage(items: items, hasMore: hasMore)
+    }
+
+    // MARK: - 搜索联想 c/s/searchSug
+
+    /// SearchSugResponseData: list 2.
+    static func searchSuggestions(_ bytes: [UInt8]) -> [String] {
+        var reader = ProtoReader(bytes)
+        var list: [String] = []
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    if nested.field == 2, nested.wire == .lengthDelimited {
+                        list.append(inner.readString())
+                    } else {
+                        inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return list
+    }
+
+    // MARK: - 关注的人发帖 c/f/concern/userlike
+
+    /// UserLikeResponseData: threadInfo 1 (threadList 1), pageTag 2, hasMore 4.
+    static func userLike(_ bytes: [UInt8]) -> (threads: [ThreadSummary], pageTag: String, hasMore: Bool) {
+        var reader = ProtoReader(bytes)
+        var threads: [ThreadSummary] = []
+        var pageTag = ""
+        var hasMore = false
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    switch (nested.field, nested.wire) {
+                    case (1, .lengthDelimited):
+                        var concern = ProtoReader(inner.readBytes())
+                        while let leaf = concern.nextTag() {
+                            if leaf.field == 1, leaf.wire == .lengthDelimited {
+                                threads.append(thread(concern.readBytes()))
+                            } else {
+                                concern.skip(leaf.wire)
+                            }
+                        }
+                    case (2, .lengthDelimited): pageTag = inner.readString()
+                    case (4, .varint): hasMore = inner.readInt32() != 0
+                    default: inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return (threads, pageTag, hasMore)
+    }
+
+    // MARK: - 热帖 c/f/forum/hotThreadList
+
+    /// HotThreadListResponseData: topicList 1, threadInfo 2.
+    static func hotThreads(_ bytes: [UInt8]) -> (threads: [ThreadSummary], topics: [HotTopic]) {
+        var reader = ProtoReader(bytes)
+        var threads: [ThreadSummary] = []
+        var topics: [HotTopic] = []
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    switch (nested.field, nested.wire) {
+                    case (1, .lengthDelimited): topics.append(hotTopic(inner.readBytes()))
+                    case (2, .lengthDelimited): threads.append(thread(inner.readBytes()))
+                    default: inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return (threads, topics)
+    }
+
+    /// tieba.RecommendTopicList.
+    static func hotTopic(_ bytes: [UInt8]) -> HotTopic {
+        var reader = ProtoReader(bytes)
+        var id: Int64 = 0
+        var name = ""
+        var discuss = 0
+        var description = ""
+        var picture = ""
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): id = reader.readUInt64()
+            case (2, .lengthDelimited): name = reader.readString()
+            case (3, .varint): discuss = Int(reader.readUInt64())
+            case (4, .lengthDelimited): description = reader.readString()
+            case (5, .lengthDelimited): picture = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return HotTopic(id: id, name: name, discussCount: discuss, description: description, picture: picture)
+    }
+
+    // MARK: - 话题榜 c/f/recommend/topicList
+
+    /// TopicListResponseData: topic_bang 1 (topic_list 2), topic_manual 2, topic_list 8.
+    static func topicList(_ bytes: [UInt8]) -> [HotTopic] {
+        var reader = ProtoReader(bytes)
+        var topics: [HotTopic] = []
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    if (nested.field == 1 || nested.field == 2), nested.wire == .lengthDelimited {
+                        var module = ProtoReader(inner.readBytes())
+                        while let leaf = module.nextTag() {
+                            if leaf.field == 2, leaf.wire == .lengthDelimited {
+                                topics.append(hotTopic(module.readBytes()))
+                            } else {
+                                module.skip(leaf.wire)
+                            }
+                        }
+                    } else if nested.field == 8, nested.wire == .lengthDelimited {
+                        var newTopic = ProtoReader(inner.readBytes())
+                        var id: Int64 = 0
+                        var name = ""
+                        var discuss = 0
+                        var description = ""
+                        var picture = ""
+                        while let leaf = newTopic.nextTag() {
+                            switch (leaf.field, leaf.wire) {
+                            case (1, .varint): id = newTopic.readInt64()
+                            case (2, .lengthDelimited): name = newTopic.readString()
+                            case (3, .lengthDelimited): description = newTopic.readString()
+                            case (4, .varint): discuss = Int(newTopic.readInt64())
+                            case (5, .lengthDelimited): picture = newTopic.readString()
+                            default: newTopic.skip(leaf.wire)
+                            }
+                        }
+                        topics.append(HotTopic(id: id, name: name, discussCount: discuss, description: description, picture: picture))
+                    } else {
+                        inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return topics
+    }
+    // MARK: - 推荐流 c/f/excellent/personalized
+    /// PersonalizedResponseData: feed_thread_list 30, thread_list 7, page 3.
+    static func recommendPage(_ bytes: [UInt8]) -> (threads: [ThreadSummary], page: PageInfo) {
+        var reader = ProtoReader(bytes)
+        var threads: [ThreadSummary] = []
+        var page = PageInfo.first
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                var inner = ProtoReader(reader.readBytes())
+                while let nested = inner.nextTag() {
+                    switch (nested.field, nested.wire) {
+                    case (2, .lengthDelimited): threads.append(thread(inner.readBytes()))
+                    case (3, .lengthDelimited): page = self.page(inner.readBytes())
+                    default: inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return (threads, page)
+    }
+}
