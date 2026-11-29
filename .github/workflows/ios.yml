@@ -104,7 +104,9 @@ jobs:
     # Runs only when the repository keeps a certificate in its secrets, so a fork without one
     # still gets the unsigned ipa and nothing fails.
     needs: build-unsigned-ipa
-    if: ${{ github.event_name == 'workflow_dispatch' && secrets.P12_BASE64 != '' }}
+    # NOTE: secrets cannot be used in a job-level if (GitHub rejects the workflow file),
+    # so the job only gates on the event here; the Sign and upload steps below gate on the secret.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -119,6 +121,7 @@ jobs:
         run: brew install zsign || pip3 install zsign
 
       - name: Sign
+        if: ${{ secrets.P12_BASE64 != '' }}
         env:
           P12_BASE64: ${{ secrets.P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
@@ -133,6 +136,7 @@ jobs:
           rm -rf certs
 
       - uses: actions/upload-artifact@v4
+        if: ${{ secrets.P12_BASE64 != '' }}
         with:
           name: Oolong-signed-ipa
           path: build/Oolong-unsigned-signed.ipa
