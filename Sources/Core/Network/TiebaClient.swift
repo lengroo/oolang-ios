@@ -1,0 +1,113 @@
+import Foundation
+
+/// Sends requests the way TiebaNetwork, ProfileInterceptor and FormParamsInterceptor do: the
+/// profile's headers, one counter for the process's log ids, a random trace id, and a multipart
+/// body of form fields plus the encoded message.
+final class TiebaClient {
+    let params: CommonParams
+    private let session: URLSession
+    private let lock = NSLock()
+    private var lastLogId: Int64 = 0
+
+    init(params: CommonParams = CommonParams()) {
+        self.params = params
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 60
+        configuration.httpAdditionalHeaders = [:]
+        self.session = URLSession(configuration: configuration)
+    }
+
+    /// One counter for the process: the time of the first request, then one more for each.
+    private func nextLogId() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        if lastLogId == 0 {
+            lastLogId = Int64(Date().timeIntervalSince1970 * 1000)
+        } else {
+            lastLogId += 1
+        }
+        return lastLogId
+    }
+
+    private func traceId() -> String {
+        UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    }
+
+    private func url(_ profile: TiebaProfile, _ path: String) -> URL {
+        URL(string: path, relativeTo: profile.baseURL)!
+    }
+
+    private func request(_ profile: TiebaProfile, path: String, method: String) -> URLRequest {
+        var request = URLRequest(url: url(profile, path))
+        request.httpMethod = method
+        var seen = Set<String>()
+        for (name, value) in params.headers(profile) where !seen.contains(name.lowercased()) {
+            request.setValue(value, forHTTPHeaderField: name)
+            seen.insert(name.lowercased())
+        }
+        // The per-request headers of the app's own stacks; the in-app web pages send neither.
+        if profile.stack != .webView {
+            request.setValue(String(nextLogId()), forHTTPHeaderField: "client_logid")
+            request.setValue(traceId(), forHTTPHeaderField: "X-Bd-Traceid")
+        }
+        return request
+    }
+
+    /// Posts one protobuf request: the fields first, then the encoded message named "data".
+    @discardableResult
+    func postProtobuf(_ profile: TiebaProfile, path: String, message: [UInt8], fields: [(String, String)] = []) async throws -> [UInt8] {
+        let body = MultipartBody(fields: fields, fileField: "data", file: message).encoded()
+        var request = self.request(profile, path: path, method: "POST")
+        request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let (data, response) = try await session.data(for: request)
+        try checkStatus(response)
+        let bytes = [UInt8](data)
+        try TiebaErrorReader.check(bytes)
+        return bytes
+    }
+
+    /// Posts one form request: the business parameters with the common ones, then sign and sig.
+    @discardableResult
+    func postForm(_ profile: TiebaProfile, path: String, params business: [(String, String)], includeTbs: Bool = false, withSig: Bool = false, omitCommon: Set<String> = []) async throws -> Data {
+        let businessNames = Set(business.map { $0.0 })
+        let common = params.form(profile, includeTbs: includeTbs)
+            .filter { !businessNames.contains($0.0) && !omitCommon.contains($0.0) }
+        let signed = FormSignature.signedParams(common + business, withSig: withSig)
+        let body = signed
+            .map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }
+            .joined(separator: "&")
+        var request = self.request(profile, path: path, method: "POST")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(body.utf8)
+        let (data, response) = try await session.data(for: request)
+        try checkStatus(response)
+        try TiebaErrorReader.checkJson(data)
+        return data
+    }
+
+    /// Gets a JSON page of the web stack, such as the search page.
+    func get(_ profile: TiebaProfile, path: String, query: [(String, String)] = []) async throws -> Data {
+        let suffix = query.isEmpty ? "" : "?" + query.map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }.joined(separator: "&")
+        var request = self.request(profile, path: path + suffix, method: "GET")
+        request.httpMethod = "GET"
+        let (data, response) = try await session.data(for: request)
+        try checkStatus(response)
+        return data
+    }
+
+    private func checkStatus(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        guard (200..<300).contains(http.statusCode) else {
+            throw TiebaClientError.badStatus(http.statusCode)
+        }
+    }
+
+    /// The percent encoding form bodies use: everything but the unreserved characters.
+    static func encode(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+}
