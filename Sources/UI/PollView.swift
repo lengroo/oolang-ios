@@ -52,7 +52,7 @@ struct PollView: View {
             }
         }
         .padding()
-        .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.cardRadius, style: .continuous))
         .padding(.horizontal, OolongTheme.padding)
         .padding(.vertical, 8)
     }

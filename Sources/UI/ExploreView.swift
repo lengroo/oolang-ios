@@ -13,6 +13,7 @@ struct ExploreView: View {
 
     @EnvironmentObject private var account: AccountModel
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
     @State private var tab: Tab = .recommend
     @State private var threads: [ThreadSummary] = []
     @State private var topics: [HotTopic] = []
@@ -23,6 +24,7 @@ struct ExploreView: View {
     @State private var errorMessage: String?
     @State private var showLogin = false
     @State private var viewerImages: [RichContent] = []
+    @State private var viewerIndex = 0
     @State private var showViewer = false
     @State private var toast: String?
     @State private var dislikedThreadIds: Set<Int64> = []
@@ -51,6 +53,10 @@ struct ExploreView: View {
                 }
 
                 if tab == .topics {
+                    if topics.isEmpty && isLoading { LoadingRow() }
+                    if topics.isEmpty && !isLoading && errorMessage == nil {
+                        EmptyHint(title: "还没有话题", systemImage: "bubble.left.and.bubble.right", detail: "下拉刷新试试")
+                    }
                     ForEach(topics) { topic in
                         NavigationLink {
                             TopicDetailView(topic: topic)
@@ -58,7 +64,7 @@ struct ExploreView: View {
                             HStack(spacing: 10) {
                                 PhotoImage(url: topic.pictureURL)
                                     .frame(width: 48, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(topic.name).font(.subheadline.weight(.medium))
@@ -77,12 +83,16 @@ struct ExploreView: View {
                     }
                 } else {
                     if threads.isEmpty && isLoading { LoadingRow() }
+                    if threads.isEmpty && !isLoading && errorMessage == nil && page > 0 {
+                        EmptyHint(title: "这里还没有内容", systemImage: "tray", detail: "下拉刷新试试")
+                    }
                     ForEach(threads) { thread in
                         NavigationLink {
                             ThreadDetailView(thread: thread, forumName: thread.forumName)
                         } label: {
-                            ExploreRow(thread: thread) { _ in
+                            ExploreRow(thread: thread) { index in
                                 viewerImages = thread.previewImages
+                                viewerIndex = index
                                 showViewer = true
                             }
                         }
@@ -110,11 +120,20 @@ struct ExploreView: View {
             }
             .navigationTitle("发现")
             .refreshable { await reload() }
-            .task { if settings.feedAutoRefresh { await reload() } }
+            // The first open always loads: the refresh setting only decides whether
+            // coming back to this tab reloads it, never whether it loads at all.
+            // Before this, turning "打开时刷新信息流" off left the recommend page
+            // blank until another tab was opened and switched back from.
+            .task { if threads.isEmpty && topics.isEmpty { await reload() } }
             .onChange(of: tab) { _ in Task { await reload() } }
+            .onChange(of: router.selectedTab) { value in
+                if value == 1, !threads.isEmpty, settings.feedAutoRefresh {
+                    Task { await reload() }
+                }
+            }
             .sheet(isPresented: $showLogin) { WebLoginView().environmentObject(account) }
             .fullScreenCover(isPresented: $showViewer) {
-                PhotoViewer(images: viewerImages)
+                PhotoViewer(images: viewerImages, startIndex: viewerIndex)
             }
         }
     }
@@ -215,15 +234,17 @@ struct ExploreRow: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 if !thread.forumName.isEmpty {
-                    Text(thread.forumName)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(OolongTheme.accent)
+                    ForumChip(name: thread.forumName)
                 }
                 if let author = thread.author {
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 22)
                     Text(author.displayName)
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                        .font(.caption.weight(.medium))
                 }
+                Text(thread.createdDate.relativeDescription)
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
+                Spacer()
             }
             Text(thread.title.isEmpty ? "（无标题）" : thread.title)
                 .font(.subheadline.weight(.medium))
@@ -234,18 +255,12 @@ struct ExploreRow: View {
                     .foregroundStyle(OolongTheme.secondaryText)
                     .lineLimit(3)
             }
-            if let image = thread.previewImages.first {
-                ContentImageView(
-                    content: image,
-                    siblings: thread.previewImages,
-                    maxWidth: 180,
-                    onOpen: onOpenImage
-                )
-            }
+            PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
             HStack(spacing: 10) {
-                Text(thread.createdDate.relativeDescription)
                 Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
                 Label(thread.agreeNum.abbreviated, systemImage: "hand.thumbsup")
+                Spacer()
+                Label(thread.viewNum.abbreviated, systemImage: "eye")
             }
             .font(.caption2)
             .foregroundStyle(OolongTheme.secondaryText)

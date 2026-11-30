@@ -69,6 +69,79 @@ struct ContentImageView: View {
     }
 }
 
+/// A forum's name as a soft pill, used where a thread shows where it comes from.
+struct ForumChip: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(OolongTheme.accentSoft, in: Capsule())
+            .foregroundStyle(OolongTheme.accent)
+    }
+}
+
+/// An unread count as a red pill; nothing when there is nothing unread.
+struct CountPill: View {
+    let count: Int
+
+    var body: some View {
+        if count > 0 {
+            Text(count > 99 ? "99+" : "\(count)")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.red, in: Capsule())
+        }
+    }
+}
+
+/// A thread's preview pictures: one wide picture on its own, several as a square grid,
+/// with the count of the rest on the last cell.
+struct PreviewImageGrid: View {
+    let images: [RichContent]
+    var onOpen: ((Int) -> Void)?
+
+    var body: some View {
+        if images.count == 1, let first = images.first {
+            ContentImageView(content: first, siblings: images, onOpen: onOpen)
+                .padding(.top, 2)
+        } else if images.count > 1 {
+            let shown = Array(images.prefix(3))
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: shown.count),
+                spacing: 6
+            ) {
+                ForEach(shown.indices, id: \.self) { index in
+                    Button {
+                        onOpen?(index)
+                    } label: {
+                        ZStack {
+                            PhotoImage(url: shown[index].imageURL)
+                                .aspectRatio(1, contentMode: .fill)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                            if index == 2, images.count > 3 {
+                                Color.black.opacity(0.45)
+                                Text("+\(images.count - 3)")
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+}
+
 /// A neutral tag, such as 置顶 or 精品.
 struct TagBadge: View {
     let text: String
@@ -123,10 +196,12 @@ struct EmptyHint: View {
     var detail: String?
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 12) {
             Image(systemName: systemImage)
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(OolongTheme.secondaryText)
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(OolongTheme.accent)
+                .frame(width: 64, height: 64)
+                .background(OolongTheme.accentSoft, in: Circle())
             Text(title)
                 .font(.subheadline)
                 .foregroundStyle(OolongTheme.secondaryText)

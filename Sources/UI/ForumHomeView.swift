@@ -255,6 +255,7 @@ struct FollowedForumCard: View {
         Button(action: onOpen) {
             VStack(spacing: 6) {
                 AvatarView(url: forum.avatarURL, name: forum.name, size: 52)
+                    .overlay(Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5))
 
                 Text(forum.name)
                     .font(.caption.weight(.medium))

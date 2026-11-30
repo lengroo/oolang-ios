@@ -14,12 +14,15 @@ struct MeView: View {
                             UserProfileView(uid: account.session?.uidValue ?? 0)
                         } label: {
                             HStack(spacing: 12) {
-                                AvatarView(url: account.user?.portraitURL ?? account.session?.portraitURL, name: account.user?.displayName ?? account.session?.displayName ?? "我", size: 48)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(account.user?.displayName ?? account.session?.displayName ?? "已登录")
-                                        .font(.headline)
-                                    if let level = account.user?.level, level > 0 {
-                                        Text("等级 \(level)").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                                AvatarView(url: account.user?.portraitURL ?? account.session?.portraitURL, name: account.user?.displayName ?? account.session?.displayName ?? "我", size: 56)
+                                    .overlay(Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(account.user?.displayName ?? account.session?.displayName ?? "已登录")
+                                            .font(.headline)
+                                        if let level = account.user?.level, level > 0 {
+                                            TagBadge(text: "Lv.\(level)", tint: OolongTheme.secondaryText)
+                                        }
                                     }
                                 }
                             }
@@ -40,7 +43,7 @@ struct MeView: View {
                             MessageView()
                         } label: {
                             LabeledContent {
-                                Text(String(account.reminder?.replyMe ?? 0))
+                                CountPill(count: account.reminder?.replyMe ?? 0)
                             } label: {
                                 Label("回复我的", systemImage: "bubble.left")
                             }
@@ -49,7 +52,7 @@ struct MeView: View {
                             MessageView(mode: .atMe)
                         } label: {
                             LabeledContent {
-                                Text(String(account.reminder?.atMe ?? 0))
+                                CountPill(count: account.reminder?.atMe ?? 0)
                             } label: {
                                 Label("@我的", systemImage: "at")
                             }
@@ -58,7 +61,7 @@ struct MeView: View {
                             MessageView(mode: .agreeMe)
                         } label: {
                             LabeledContent {
-                                Text(String(account.reminder?.agreeMe ?? 0))
+                                CountPill(count: account.reminder?.agreeMe ?? 0)
                             } label: {
                                 Label("赞我的", systemImage: "hand.thumbsup")
                             }

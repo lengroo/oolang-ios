@@ -282,18 +282,33 @@ struct ThreadDetailView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            if !current.forumName.isEmpty {
+                ForumChip(name: current.forumName)
+            }
             Text(current.title.isEmpty ? "（无标题）" : current.title)
                 .font(.title3.weight(.semibold))
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if let author = current.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 22)
-                    Text(author.displayName).font(.caption)
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 26)
+                    Text(author.displayName)
+                        .font(.caption.weight(.medium))
+                    if author.level > 0 {
+                        TagBadge(text: "Lv.\(author.level)", tint: OolongTheme.secondaryText)
+                    }
                 }
-                Text(current.createdDate.relativeDescription).font(.caption2).foregroundStyle(OolongTheme.secondaryText)
+                Text(current.createdDate.relativeDescription)
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
                 Spacer()
-                Text("\(current.replyNum) 回复").font(.caption2).foregroundStyle(OolongTheme.secondaryText)
             }
+            HStack(spacing: 14) {
+                Label(current.viewNum.abbreviated, systemImage: "eye")
+                Label(current.replyNum.abbreviated, systemImage: "bubble.right")
+                Label(current.agreeNum.abbreviated, systemImage: "hand.thumbsup")
+            }
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
         }
         .padding(OolongTheme.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -509,14 +524,18 @@ struct PostCell: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(post.author?.displayName ?? "匿名")
                         .font(.footnote.weight(.medium))
-                    Text("\(post.createdDate.relativeDescription)  \(post.floorLabel)")
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                    HStack(spacing: 6) {
+                        Text(post.createdDate.relativeDescription)
+                            .font(.caption2)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                        if post.floor > 0 {
+                            TagBadge(text: post.floorLabel, tint: OolongTheme.secondaryText)
+                        }
+                    }
                 }
                 Spacer()
                 Button(action: onAgree) {
-                    Label(String(post.subPostNumber > 0 ? "" : ""), systemImage: isAgreed ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .labelStyle(.iconOnly)
+                    Image(systemName: isAgreed ? "hand.thumbsup.fill" : "hand.thumbsup")
                         .font(.footnote)
                         .foregroundStyle(isAgreed ? OolongTheme.accent : OolongTheme.secondaryText)
                 }
@@ -597,7 +616,7 @@ struct PostCell: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
             }
         }
         .padding(OolongTheme.padding)

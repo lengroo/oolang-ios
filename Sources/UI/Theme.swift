@@ -5,12 +5,18 @@ import SwiftUI
 /// this keeps the accent and the flat cards, in SwiftUI's idiom.
 enum OolongTheme {
     static let accent = Color(red: 0.44, green: 0.60, blue: 0.13)
+    /// The accent at pill strength: chips, badges and the empty-state icon sit on this.
+    static let accentSoft = Color(red: 0.44, green: 0.60, blue: 0.13).opacity(0.12)
     static let background = Color(uiColor: .systemBackground)
     static let card = Color(uiColor: .secondarySystemBackground)
     static let separator = Color(uiColor: .separator)
     static let secondaryText = Color(uiColor: .secondaryLabel)
     static let corner: CGFloat = 14
     static let padding: CGFloat = 14
+    /// Cards and the poll box.
+    static let cardRadius: CGFloat = 16
+    /// Thumbnails, chips and the replies box inside a post.
+    static let smallRadius: CGFloat = 10
 }
 
 extension Date {

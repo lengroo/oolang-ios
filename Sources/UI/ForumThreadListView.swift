@@ -12,6 +12,7 @@ struct ForumThreadListView: View {
     @State private var errorMessage: String?
     @State private var sortType = 0
     @State private var viewerImages: [RichContent] = []
+    @State private var viewerIndex = 0
     @State private var showViewer = false
     @State private var following = false
     @State private var followBusy = false
@@ -81,8 +82,8 @@ struct ForumThreadListView: View {
                     } label: {
                         ThreadRowView(thread: thread) { index in
                             viewerImages = thread.previewImages
+                            viewerIndex = index
                             showViewer = true
-                            _ = index
                         }
                     }
                     .task {
@@ -133,7 +134,7 @@ struct ForumThreadListView: View {
         .refreshable { await reload() }
         .task { await reload() }
         .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(images: viewerImages)
+            PhotoViewer(images: viewerImages, startIndex: viewerIndex)
         }
         .sheet(isPresented: $showRule) {
             NavigationStack {
@@ -284,6 +285,7 @@ struct ForumHeaderView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             AvatarView(url: forum.avatarURL, name: forum.name, size: 52)
+                .overlay(Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 4) {
                 Text(forum.name).font(.title3.weight(.semibold))
                 if !forum.slogan.isEmpty {
@@ -328,12 +330,26 @@ struct ThreadRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                if let author = thread.author {
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 26)
+                    Text(author.displayName)
+                        .font(.caption.weight(.medium))
+                    Text(thread.createdDate.relativeDescription)
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                } else {
+                    Text(thread.createdDate.relativeDescription)
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
+                Spacer()
                 if thread.isTop { TagBadge(text: "置顶") }
                 if thread.isGood { TagBadge(text: "精品", tint: .orange) }
-                Text(thread.title.isEmpty ? "（无标题）" : thread.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
             }
+
+            Text(thread.title.isEmpty ? "（无标题）" : thread.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
 
             if !thread.previewText.isEmpty {
                 Text(thread.previewText)
@@ -342,32 +358,21 @@ struct ThreadRowView: View {
                     .lineLimit(3)
             }
 
-            if let image = thread.previewImages.first {
-                ContentImageView(
-                    content: image,
-                    siblings: thread.previewImages,
-                    onOpen: onOpenImage
-                )
-                .padding(.top, 2)
-            }
+            PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 if thread.video != nil {
                     Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
                         .labelStyle(.titleAndIcon)
                         .font(.caption2)
                         .foregroundStyle(OolongTheme.accent)
                 }
-                if let author = thread.author {
-                    Text(author.displayName)
-                    Text("·").foregroundStyle(OolongTheme.secondaryText)
-                }
-                Text(thread.createdDate.relativeDescription)
-                Spacer()
                 Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
                 if thread.agreeNum > 0 {
                     Label(thread.agreeNum.abbreviated, systemImage: "hand.thumbsup")
                 }
+                Spacer()
+                Label(thread.viewNum.abbreviated, systemImage: "eye")
             }
             .font(.caption2)
             .foregroundStyle(OolongTheme.secondaryText)
