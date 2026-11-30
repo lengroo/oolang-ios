@@ -189,8 +189,9 @@ struct SubPostModel: Identifiable, Hashable {
     let author: TiebaUser?
 
     var text: String {
-        contents.map { $0.isImage ? "[图片]" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        contents.map { $0.isImage ? "" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
+    var images: [RichContent] { contents.filter { $0.isImage } }
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(time)) }
 }
 

@@ -98,6 +98,11 @@ struct ThreadDetailView: View {
                             viewerIndex = before + index
                             showViewer = true
                         },
+                        onOpenSubImage: { images, index in
+                            viewerImages = images
+                            viewerIndex = index
+                            showViewer = true
+                        },
                         onOpenVideo: { video in
                             playingVideo = video
                         },
@@ -508,6 +513,7 @@ struct PostCell: View {
     let onAgree: () -> Void
     let onDelete: () -> Void
     let onOpenImage: (Int) -> Void
+    let onOpenSubImage: ([RichContent], Int) -> Void
     let onOpenVideo: (TiebaVideo) -> Void
     let showMedia: Bool
 
@@ -592,12 +598,29 @@ struct PostCell: View {
             if !subPosts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(subPosts) { sub in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text(sub.author?.displayName ?? "匿名")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(OolongTheme.secondaryText)
-                            EmoticonText(contents: sub.contents, font: .caption)
-                                .lineLimit(4)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(sub.author?.displayName ?? "匿名")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                                EmoticonText(contents: sub.contents, font: .caption)
+                                    .lineLimit(4)
+                            }
+                            // A reply that is only a picture used to show as the literal
+                            // text "[图片]"; its pictures are thumbnails here instead,
+                            // opening the same viewer as the post's own pictures.
+                            if !sub.images.isEmpty {
+                                HStack(spacing: 6) {
+                                    ForEach(sub.images) { image in
+                                        ContentImageView(
+                                            content: image,
+                                            siblings: sub.images,
+                                            maxWidth: 96,
+                                            onOpen: { index in onOpenSubImage(sub.images, index) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     if post.subPostNumber > subPosts.count {

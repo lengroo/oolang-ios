@@ -72,7 +72,8 @@ final class EmoticonStore: ObservableObject {
 }
 
 /// What a post says, with the emoticons drawn inline: text runs as text, image_emoticonN as the
-/// picture it names, and a picture the run holds as [图片].
+/// picture it names. A picture the run holds contributes nothing here — the caller shows
+/// the post's pictures as images of their own, so the text must not also say [图片].
 struct EmoticonText: View {
     let contents: [RichContent]
     var font: Font = .callout
@@ -108,9 +109,11 @@ struct EmoticonText: View {
         case emoticon(String)
     }
 
-    /// Splits one run into text and the emoticons it names.
+    /// Splits one run into text and the emoticons it names. A picture is skipped: the
+    /// caller renders the post's pictures as images below, so emitting "[图片]" here
+    /// would print the placeholder above the picture itself.
     static func segments(of content: RichContent) -> [Segment] {
-        if content.isImage { return [.text("[图片]")] }
+        if content.isImage { return [] }
 
         let raw = content.text
         guard raw.contains("image_emoticon") else { return [.text(raw)] }
