@@ -85,8 +85,8 @@ struct UserProfileView: View {
                     LoadingRow()
                 } else if posts.isEmpty && errorMessage == nil {
                     EmptyHint(
-                        title: '还没有发过帖子',
-                        systemImage: 'person.crop.circle',
+                        title: "还没有发过帖子",
+                        systemImage: "person.crop.circle",
                         detail: nil
                     )
                     .listRowSeparator(.hidden)

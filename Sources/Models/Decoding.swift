@@ -381,7 +381,7 @@ enum PbDecode {
         return PostModel(
             id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
             author: author ?? users[authorId], subPostNumber: subPostNumber, subPosts: subs,
-            threadId: threadId, video: video, hasAgree: hasAgree
+            hasAgree: hasAgree, threadId: threadId, video: video
         )
     }
 

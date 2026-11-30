@@ -5,6 +5,7 @@ import SwiftUI
 /// forums sit at the top and everything else hangs below.
 struct ForumHomeView: View {
     @EnvironmentObject private var account: AccountModel
+    @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var router = Router.shared
 
     @State private var keyword = ""

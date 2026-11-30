@@ -45,9 +45,9 @@ struct MessageView: View {
 
             if selected == .agreeMe && agrees.isEmpty && !isLoading {
                 EmptyHint(
-                    title: '还没有人赞过你',
-                    systemImage: 'hand.thumbsup',
-                    detail: '发点有意思的帖子试试'
+                    title: "还没有人赞过你",
+                    systemImage: "hand.thumbsup",
+                    detail: "发点有意思的帖子试试"
                 )
                 .listRowSeparator(.hidden)
             }
@@ -73,8 +73,8 @@ struct MessageView: View {
             } else {
                 if feeds.isEmpty && !isLoading {
                     EmptyHint(
-                        title: '暂时没有新回复',
-                        systemImage: 'bubble.left.and.bubble.right',
+                        title: "暂时没有新回复",
+                        systemImage: "bubble.left.and.bubble.right",
                         detail: nil
                     )
                     .listRowSeparator(.hidden)

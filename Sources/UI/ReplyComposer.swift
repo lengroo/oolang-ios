@@ -117,9 +117,7 @@ struct ReplyComposer: View {
                     forumName: forumName,
                     original: false
                 )
-                if !content.isEmpty && !content.hasSuffix("
-") { content += "
-" }
+                if !content.isEmpty && !content.hasSuffix("\n") { content += "\n" }
                 content += token
             } catch {
                 errorMessage = error.localizedDescription

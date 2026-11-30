@@ -12,6 +12,7 @@ struct ExploreView: View {
     }
 
     @EnvironmentObject private var account: AccountModel
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var tab: Tab = .recommend
     @State private var threads: [ThreadSummary] = []
     @State private var topics: [HotTopic] = []

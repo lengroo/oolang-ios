@@ -21,9 +21,9 @@ struct FollowedForumsView: View {
 
             if forums.isEmpty && !isLoading && errorMessage == nil {
                 EmptyHint(
-                    title: '还没有关注的吧',
-                    systemImage: 'star',
-                    detail: '去吧里点一下关注就会出现在这里'
+                    title: "还没有关注的吧",
+                    systemImage: "star",
+                    detail: "去吧里点一下关注就会出现在这里"
                 )
                 .listRowSeparator(.hidden)
             }

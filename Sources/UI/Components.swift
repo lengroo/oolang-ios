@@ -119,7 +119,7 @@ struct LoadingRow: View {
 /// A quiet note for a list that has nothing to show yet.
 struct EmptyHint: View {
     let title: String
-    var systemImage: String = 'tray'
+    var systemImage: String = "tray"
     var detail: String?
 
     var body: some View {

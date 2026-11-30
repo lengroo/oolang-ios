@@ -95,9 +95,9 @@ struct ThreadDetailView: View {
 
                 if posts.isEmpty && !isLoading && errorMessage == nil {
                     EmptyHint(
-                        title: '这里还没有楼层',
-                        systemImage: 'text.bubble',
-                        detail: '下拉可以刷新'
+                        title: "这里还没有楼层",
+                        systemImage: "text.bubble",
+                        detail: "下拉可以刷新"
                     )
                     .listRowSeparator(.hidden)
                 }

@@ -16,9 +16,9 @@ struct ThreadStoreView: View {
                 LoadingRow()
             } else if threads.isEmpty && errorMessage == nil {
                 EmptyHint(
-                    title: '还没有收藏',
-                    systemImage: 'bookmark',
-                    detail: '在帖子的菜单里可以收藏'
+                    title: "还没有收藏",
+                    systemImage: "bookmark",
+                    detail: "在帖子的菜单里可以收藏"
                 )
                 .listRowSeparator(.hidden)
             }

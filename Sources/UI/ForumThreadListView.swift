@@ -49,9 +49,9 @@ struct ForumThreadListView: View {
                     LoadingRow()
                 } else if threads.isEmpty && errorMessage == nil {
                     EmptyHint(
-                        title: '这个吧还没有帖子',
-                        systemImage: 'text.bubble',
-                        detail: '下拉可以刷新再看一次'
+                        title: "这个吧还没有帖子",
+                        systemImage: "text.bubble",
+                        detail: "下拉可以刷新再看一次"
                     )
                     .listRowSeparator(.hidden)
                 }
