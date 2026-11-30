@@ -83,7 +83,7 @@ struct ExploreView: View {
             }
             .navigationTitle("发现")
             .refreshable { await reload() }
-            .task { await reload() }
+            .task { if settings.feedAutoRefresh { await reload() } }
             .onChange(of: tab) { _ in Task { await reload() } }
             .sheet(isPresented: $showLogin) { WebLoginView().environmentObject(account) }
             .fullScreenCover(isPresented: $showViewer) {
@@ -93,6 +93,7 @@ struct ExploreView: View {
     }
 
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         threads = []
         topics = []

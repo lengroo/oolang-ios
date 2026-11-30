@@ -19,6 +19,14 @@ struct FollowedForumsView: View {
                 Text(signMessage).font(.footnote).foregroundStyle(OolongTheme.accent)
             }
 
+            if forums.isEmpty && !isLoading && errorMessage == nil {
+                EmptyHint(
+                    title: '还没有关注的吧',
+                    systemImage: 'star',
+                    detail: '去吧里点一下关注就会出现在这里'
+                )
+                .listRowSeparator(.hidden)
+            }
             ForEach(forums) { forum in
                 NavigationLink {
                     ForumThreadListView(forumName: forum.name)
@@ -27,9 +35,22 @@ struct FollowedForumsView: View {
                         AvatarView(url: forum.avatarURL, name: forum.name, size: 34)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(forum.name).font(.subheadline.weight(.medium))
-                            Text("关注 \(forum.memberNum.abbreviated) · 帖 \(forum.postNum.abbreviated)")
-                                .font(.caption2)
-                                .foregroundStyle(OolongTheme.secondaryText)
+                            HStack(spacing: 6) {
+                                if forum.level > 0 {
+                                    Text("Lv.\(forum.level)")
+                                }
+                                if forum.isSigned {
+                                    Label("已签", systemImage: "checkmark.seal.fill")
+                                        .foregroundStyle(OolongTheme.accent)
+                                } else {
+                                    Text("未签")
+                                }
+                                if forum.memberNum > 0 {
+                                    Text("\(forum.memberNum.abbreviated) 人")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(OolongTheme.secondaryText)
                         }
                     }
                 }
@@ -57,6 +78,7 @@ struct FollowedForumsView: View {
     }
 
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         forums = []
         await loadMore()
@@ -79,12 +101,14 @@ struct FollowedForumsView: View {
 
     private func signAll() async {
         signing = true
+        signMessage = "正在签到…"
         defer { signing = false }
         do {
-            let ids = forums.prefix(50).map { $0.id }
-            let result = try await FormAPI.shared.multiSign(forumIds: Array(ids))
-            signMessage = "签到 \(result.signedCount) 个吧"
+            let report = try await SignAll.run()
+            signMessage = report.summary
+            await reload()
         } catch {
+            signMessage = nil
             errorMessage = error.localizedDescription
         }
     }

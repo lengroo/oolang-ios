@@ -115,3 +115,29 @@ struct LoadingRow: View {
         .padding(.vertical, 16)
     }
 }
+
+/// A quiet note for a list that has nothing to show yet.
+struct EmptyHint: View {
+    let title: String
+    var systemImage: String = 'tray'
+    var detail: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(OolongTheme.secondaryText)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(OolongTheme.secondaryText)
+            if let detail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(OolongTheme.secondaryText.opacity(0.8))
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+    }
+}

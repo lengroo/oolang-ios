@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// The reply sheet: c/c/post/add, with the business fields PostRepository.toRequest sends.
 struct ReplyComposer: View {
@@ -14,6 +15,9 @@ struct ReplyComposer: View {
     @State private var isSending = false
     @State private var errorMessage: String?
     @State private var didPost = false
+    @State private var showEmoticons = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var uploading = false
 
     init(threadId: Int64, forumId: Int64, forumName: String, replyTo: PostModel?) {
         self.threadId = threadId
@@ -39,8 +43,23 @@ struct ReplyComposer: View {
                     .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.corner, style: .continuous))
                     .padding(.horizontal)
 
+                if showEmoticons {
+                    EmoticonPicker { token in
+                        content += token
+                    }
+                }
+
                 if let errorMessage {
                     Text(errorMessage).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+                }
+
+                if !picked.isEmpty && !uploading {
+                    Button {
+                        Task { await uploadPicked() }
+                    } label: {
+                        Label("上传 \(picked.count) 张图片", systemImage: "arrow.up.circle")
+                    }
+                    .padding(.horizontal)
                 }
 
                 if didPost {
@@ -56,6 +75,21 @@ struct ReplyComposer: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
+                ToolbarItem(placement: .bottomBar) {
+                    HStack {
+                        PhotosPicker(selection: $picked, maxSelectionCount: 9, matching: .images) {
+                            Image(systemName: "photo.on.rectangle")
+                        }
+                        Button {
+                            showEmoticons.toggle()
+                        } label: {
+                            Image(systemName: showEmoticons ? "face.smiling.fill" : "face.smiling")
+                        }
+                        if uploading {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task { await send() }
@@ -68,7 +102,35 @@ struct ReplyComposer: View {
         }
     }
 
+    /// Uploads the picked pictures and drops their tokens into the text, in the order picked.
+    /// Chooses the pictures and drops their tokens into the text. It does not send.
+    private func uploadPicked() async {
+        guard !picked.isEmpty else { return }
+        uploading = true
+        defer { uploading = false }
+        for item in picked {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data) else { continue }
+                let token = try await ImageUploader.upload(
+                    image: image,
+                    forumName: forumName,
+                    original: false
+                )
+                if !content.isEmpty && !content.hasSuffix("
+") { content += "
+" }
+                content += token
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        picked = []
+    }
+
     private func send() async {
+        // Pictures picked but not yet uploaded go up first, so a send never drops them.
+        if !picked.isEmpty { await uploadPicked() }
         isSending = true
         errorMessage = nil
         defer { isSending = false }

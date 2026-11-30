@@ -110,7 +110,9 @@ struct FollowedForumsResult {
                 name: name,
                 avatar: JSONBody.string(item["avatar"]),
                 memberNum: JSONBody.int(item["member_num"]),
-                postNum: JSONBody.int(item["post_num"])
+                postNum: JSONBody.int(item["post_num"]),
+                level: JSONBody.int(item["level_id"]),
+                isSigned: JSONBody.string(item["is_sign"]) == "1"
             )
         }
         let more = object["like_forum_has_more"]

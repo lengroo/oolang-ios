@@ -21,9 +21,17 @@ final class OolongAPI {
     ///
     /// @param sortType 0 reply time, 1 newest, 2 hottest
     /// @param loadType 1 for the first page, 2 for a refresh, 3 for loading more
-    func forumPage(forumName: String, page: Int, sortType: Int = 0, loadType: Int = 1) async throws -> ForumPage {
+    func forumPage(
+        forumName: String,
+        page: Int,
+        sortType: Int = 0,
+        loadType: Int = 1,
+        refresh: Bool = false
+    ) async throws -> ForumPage {
         let cacheKey = CacheKey.threads(forum: forumName, page: page, sort: sortType, onlyAuthor: false)
-        if let cached = CacheStore.shared.loadFresh(cacheKey) {
+        // A pull to refresh asks for what is on the server now, so the stored page is only used
+        // when nothing asked for a fresh one.
+        if !refresh, let cached = CacheStore.shared.loadFresh(cacheKey) {
             let page = PbDecode.forumPage([UInt8](cached))
             if !page.threads.isEmpty { return page }
         }
@@ -121,10 +129,11 @@ final class OolongAPI {
         page: Int,
         seeLz: Bool = false,
         sortType: Int = 0,
-        lastPostId: Int64 = 0
+        lastPostId: Int64 = 0,
+        refresh: Bool = false
     ) async throws -> ThreadPage {
         let cacheKey = CacheKey.posts(thread: threadId, page: page, sort: sortType, onlyAuthor: seeLz)
-        if let cached = CacheStore.shared.loadFresh(cacheKey) {
+        if !refresh, let cached = CacheStore.shared.loadFresh(cacheKey) {
             let page = PbDecode.threadPage([UInt8](cached))
             if !page.posts.isEmpty { return page }
         }
@@ -311,13 +320,23 @@ final class OolongAPI {
         if !forumName.isEmpty { fields.append(("small_flow_fname", forumName)) }
 
         let data = try await client.postMultipart(.form, path: "c/s/uploadPicture", fields: fields, fileField: "chunk", file: bytes)
+        // The answer is alt=json: picId at the top, and the picture's own size under
+        // picInfo.originPic. Older shapes put it under info, so both are read.
         let object = JSONBody.object(data)
         let info = object["info"] as? [String: Any] ?? [:]
+        let picInfo = object["picInfo"] as? [String: Any] ?? [:]
+        let origin = picInfo["originPic"] as? [String: Any] ?? info
+        let picId = JSONBody.string(object["picId"]).isEmpty
+            ? JSONBody.string(info["pic_id"] ?? object["pic_id"])
+            : JSONBody.string(object["picId"])
+        let url = JSONBody.string(origin["picUrl"]).isEmpty
+            ? JSONBody.string(info["pic_url"] ?? object["pic_url"])
+            : JSONBody.string(origin["picUrl"])
         return (
-            JSONBody.string(info["pic_id"] ?? object["pic_id"]),
-            JSONBody.string(info["pic_url"] ?? object["pic_url"]),
-            JSONBody.int(info["width"]),
-            JSONBody.int(info["height"])
+            picId,
+            url,
+            JSONBody.int(origin["width"]),
+            JSONBody.int(origin["height"])
         )
     }
 }

@@ -125,29 +125,18 @@ struct SettingsView: View {
     }
 
     private func signNow() async {
-        guard let session = account.session, let tbs = session.tbs else {
-            signNotice = "先登录，并且等 tbs 拿到后再试"
+        guard account.isSignedIn else {
+            signNotice = "先登录再签到"
             return
         }
         signing = true
+        signNotice = "正在签到…"
         defer { signing = false }
         do {
-            let list = try await FormAPI.shared.followedForums(page: 1, pageSize: 200)
-            let ids = list.forums.map(\.id)
-            guard !ids.isEmpty else {
-                signNotice = "还没有关注的吧"
-                return
+            let report = try await SignAll.run { text in
+                signNotice = text
             }
-            var signed = 0
-            var index = 0
-            while index < ids.count {
-                let batch = Array(ids[index..<min(index + 50, ids.count)])
-                if let result = try? await FormAPI.shared.multiSign(forumIds: batch, tbs: tbs) {
-                    signed += result.signedCount
-                }
-                index += 50
-            }
-            signNotice = "签到完成，成功 \(signed) 个吧"
+            signNotice = report.summary
         } catch {
             signNotice = error.localizedDescription
         }

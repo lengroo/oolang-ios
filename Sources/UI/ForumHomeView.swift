@@ -174,7 +174,7 @@ struct ForumHomeView: View {
 
     @ViewBuilder
     private var recentsSection: some View {
-        if !recents.isEmpty {
+        if !recents.isEmpty && settings.homePageShowHistoryForum {
             Section("最近逛过") {
                 ForEach(recents, id: \.self) { name in
                     NavigationLink(value: name) {
@@ -230,26 +230,17 @@ struct ForumHomeView: View {
     }
 
     private func signFollowed() async {
-        guard let session = account.session, let tbs = session.tbs else {
-            signMessage = "先登录，等 tbs 拿到后再试"
-            return
-        }
         signing = true
-        signMessage = nil
+        signMessage = "正在签到…"
         defer { signing = false }
         do {
-            let ids = followed.map(\.id)
-            guard !ids.isEmpty else { return }
-            var signed = 0
-            var index = 0
-            while index < ids.count {
-                let batch = Array(ids[index..<min(index + 50, ids.count)])
-                if let result = try? await FormAPI.shared.multiSign(forumIds: batch, tbs: tbs) {
-                    signed += result.signedCount
-                }
-                index += 50
+            let report = try await SignAll.run { text in
+                signMessage = text
             }
-            signMessage = "签到完成，成功 \(signed) 个吧"
+            signMessage = report.summary
+            await loadFollowed(force: true)
+        } catch {
+            signMessage = error.localizedDescription
         }
     }
 }
@@ -269,9 +260,20 @@ struct FollowedForumCard: View {
                     .lineLimit(1)
                     .frame(maxWidth: 72)
 
-                Text(shortCount(forum.memberNum))
-                    .font(.system(size: 10))
-                    .foregroundStyle(OolongTheme.secondaryText)
+                if forum.isSigned {
+                    Label("已签", systemImage: "checkmark.seal.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.system(size: 10))
+                        .foregroundStyle(OolongTheme.accent)
+                } else if forum.level > 0 {
+                    Text("Lv.\(forum.level)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(OolongTheme.secondaryText)
+                } else {
+                    Text(shortCount(forum.memberNum))
+                        .font(.system(size: 10))
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
             }
             .frame(width: 80)
             .padding(.vertical, 8)

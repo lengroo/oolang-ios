@@ -36,8 +36,10 @@ final class TiebaClient {
         UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     }
 
+    /// A path joined to the profile's host. A path the server would send is always readable, and
+    /// when one somehow is not, the host itself answers with an error instead of crashing here.
     private func url(_ profile: TiebaProfile, _ path: String) -> URL {
-        URL(string: path, relativeTo: profile.baseURL)!
+        URL(string: path, relativeTo: profile.baseURL) ?? profile.baseURL
     }
 
     private func request(_ profile: TiebaProfile, path: String, method: String) -> URLRequest {

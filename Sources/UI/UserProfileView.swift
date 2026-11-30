@@ -14,6 +14,8 @@ struct UserProfileView: View {
     @State private var errorMessage: String?
     @State private var showLogin = false
     @State private var isFollowing = false
+    @State private var isBlocked = false
+    @State private var blocking = false
 
     init(uid: Int64) {
         self.uid = uid
@@ -52,6 +54,13 @@ struct UserProfileView: View {
                         } label: {
                             Label(isFollowing || profile.isFriend ? "取消关注" : "关注", systemImage: "person.badge.plus")
                         }
+                        Button {
+                            guard account.isSignedIn else { showLogin = true; return }
+                            Task { await toggleBlock() }
+                        } label: {
+                            Label(isBlocked ? "解除屏蔽" : "屏蔽这个人", systemImage: isBlocked ? "hand.raised.slash" : "hand.raised")
+                        }
+                        .disabled(blocking)
                     }
                 }
             }
@@ -74,6 +83,13 @@ struct UserProfileView: View {
 
                 if posts.isEmpty && isLoading {
                     LoadingRow()
+                } else if posts.isEmpty && errorMessage == nil {
+                    EmptyHint(
+                        title: '还没有发过帖子',
+                        systemImage: 'person.crop.circle',
+                        detail: nil
+                    )
+                    .listRowSeparator(.hidden)
                 }
                 ForEach(posts) { item in
                     NavigationLink {
@@ -126,12 +142,14 @@ struct UserProfileView: View {
     }
 
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         posts = []
         isLoading = false
         do {
             profile = try await ProtobufAPI.shared.userProfile(uid: uid)
             isFollowing = profile?.isFriend ?? false
+            await loadBlockState()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -149,6 +167,26 @@ struct UserProfileView: View {
             let fresh = result.items.filter { item in !posts.contains { $0.id == item.id } }
             posts.append(contentsOf: fresh)
             page = next
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Whether this account blocks the person, from c/u/user/getUserBlackInfo.
+    private func loadBlockState() async {
+        guard account.isSignedIn, uid != 0 else { return }
+        guard let info = try? await FormAPI.shared.blackInfo(targetUid: uid) else { return }
+        isBlocked = info.follow || info.interact || info.chat
+    }
+
+    private func toggleBlock() async {
+        guard uid != 0 else { return }
+        blocking = true
+        defer { blocking = false }
+        do {
+            let barred = !isBlocked
+            try await FormAPI.shared.setBlack(targetUid: uid, follow: barred, interact: barred, chat: barred)
+            isBlocked = barred
         } catch {
             errorMessage = error.localizedDescription
         }

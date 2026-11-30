@@ -13,7 +13,8 @@ final class EmoticonStore: ObservableObject {
     private init() {}
 
     static func url(for id: String) -> URL? {
-        URL(string: "https://static.tieba.baidu.com/tb/editor/images/client/" + id + ".png")
+        // The certificate on this host does not match its name, so https fails and http is what works.
+        URL(string: "http://static.tieba.baidu.com/tb/editor/images/client/" + id + ".png")
     }
 
     /// The picture for an emoticon, or nil while it is still on its way; asking starts the load.

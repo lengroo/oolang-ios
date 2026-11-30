@@ -72,25 +72,12 @@ final class BackgroundSigner {
         }
     }
 
-    /// Signs every forum the account follows, one call for the whole list when the server allows it.
+    /// Signs every forum the account follows, through the same flow the manual button uses.
     static func signAll(session: Session) async -> Bool {
-        guard let tbs = session.tbs else { return false }
+        guard session.tbs != nil else { return false }
         do {
-            let list = try await FormAPI.shared.followedForums(page: 1, pageSize: 200)
-            let ids = list.forums.map(\.id)
-            guard !ids.isEmpty else { return true }
-
-            // msign takes at most fifty forums a call, so the list goes in batches.
-            var signed = 0
-            var index = 0
-            while index < ids.count {
-                let batch = Array(ids[index..<min(index + 50, ids.count)])
-                if let result = try? await FormAPI.shared.multiSign(forumIds: batch, tbs: tbs) {
-                    signed += result.signedCount
-                }
-                index += 50
-            }
-            return signed > 0
+            let report = try await SignAll.run()
+            return report.failed == 0
         } catch {
             return false
         }

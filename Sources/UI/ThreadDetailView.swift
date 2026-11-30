@@ -32,6 +32,10 @@ struct ThreadDetailView: View {
     @State private var showViewer = false
     @State private var playingVideo: TiebaVideo?
     @State private var showModeration = false
+    @State private var isFollowing = false
+    @State private var showJump = false
+    @State private var jumpText = ""
+    @State private var following = false
 
     init(thread: ThreadSummary, forumName: String) {
         self.thread = thread
@@ -89,6 +93,15 @@ struct ThreadDetailView: View {
                     }
                 }
 
+                if posts.isEmpty && !isLoading && errorMessage == nil {
+                    EmptyHint(
+                        title: '这里还没有楼层',
+                        systemImage: 'text.bubble',
+                        detail: '下拉可以刷新'
+                    )
+                    .listRowSeparator(.hidden)
+                }
+
                 if hasMore {
                     if isLoading {
                         LoadingRow()
@@ -111,6 +124,12 @@ struct ThreadDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Toggle("只看楼主", isOn: $onlyAuthor)
+                    Button {
+                        jumpText = String(page + 1)
+                        showJump = true
+                    } label: {
+                        Label("跳到第 \(page + 1) 页", systemImage: "arrow.up.arrow.down.circle")
+                    }
                     Picker("排序", selection: $sortType) {
                         Text("正序").tag(0)
                         Text("倒序").tag(1)
@@ -134,16 +153,24 @@ struct ThreadDetailView: View {
                             Label("删除主题", systemImage: "trash")
                         }
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                    Divider()
+                    Button {
+                        Task { await toggleFollow() }
+                    } label: {
+                        Label(
+                            isFollowing ? "取消关注本吧" : "关注本吧",
+                            systemImage: isFollowing ? "heart.slash" : "heart"
+                        )
+                    }
+                    .disabled(following || !account.isSignedIn)
+                    Divider()
                     Button {
                         showModeration = true
                     } label: {
                         Label("吧务管理", systemImage: "shield.lefthalf.filled")
+                    }
+                    ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
+                        Label("分享", systemImage: "square.and.arrow.up")
                     }
                     Button {
                         UIPasteboard.general.string = "https://tieba.baidu.com/p/\(thread.id)"
@@ -181,9 +208,18 @@ struct ThreadDetailView: View {
                 sortApplied = true
             }
             await reload()
+            await loadFollowState()
         }
         .onChange(of: sortType) { _ in Task { await reload() } }
         .onChange(of: onlyAuthor) { _ in Task { await reload() } }
+        .alert("跳到第几页", isPresented: $showJump) {
+            TextField("页码", text: $jumpText)
+                .keyboardType(.numberPad)
+            Button("跳转") {
+                Task { await jumpToPage(Int(jumpText) ?? 1) }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .sheet(isPresented: $showComposer) {
             ReplyComposer(threadId: current.id, forumId: forumId, forumName: forumName, replyTo: replyTarget)
                 .environmentObject(account)
@@ -235,14 +271,29 @@ struct ThreadDetailView: View {
         .background(OolongTheme.card)
     }
 
+    /// Walks the pages up to the one asked for, so a long thread can be skipped into.
+    private func jumpToPage(_ target: Int) async {
+        let goal = max(1, target)
+        guard goal != page + 1 else { return }
+        posts = []
+        expanded = [:]
+        page = 0
+        hasMore = true
+        while page < goal - 1 && hasMore {
+            await loadMore()
+        }
+        await loadMore(refresh: true)
+    }
+
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         posts = []
         hasMore = true
-        await loadMore()
+        await loadMore(refresh: true)
     }
 
-    private func loadMore() async {
+    private func loadMore(refresh: Bool = false) async {
         guard !isLoading, hasMore else { return }
         isLoading = true
         errorMessage = nil
@@ -254,16 +305,64 @@ struct ThreadDetailView: View {
                 forumId: forumId,
                 page: next,
                 seeLz: onlyAuthor,
-                sortType: sortType
+                sortType: sortType,
+                refresh: refresh && next == 1
             )
             if let thread = result.thread, thread.id != 0 { threadInfo = thread }
             let fresh = result.posts.filter { post in !posts.contains { $0.id == post.id } }
             posts.append(contentsOf: fresh)
+            // The server says which floors this account already liked, so the mark survives a
+            // relaunch instead of starting blank every time.
+            for post in fresh where post.hasAgree {
+                agreedPosts.insert(post.id)
+            }
             page = next
             hasMore = result.page.hasMore && !fresh.isEmpty
         } catch {
             errorMessage = error.localizedDescription
             hasMore = false
+        }
+    }
+
+    /// Shows a short note above the list, then clears it, so it never sits there.
+    private func showToast(_ text: String) {
+        toast = text
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if toast == text { toast = nil }
+        }
+    }
+
+    /// Whether the account follows the forum this thread is in.
+    private func loadFollowState() async {
+        guard current.forumId != 0 else { return }
+        guard let detail = try? await ProtobufAPI.shared.forumDetail(forumId: current.forumId) else {
+            return
+        }
+        isFollowing = detail.isLike
+    }
+
+    private func toggleFollow() async {
+        guard current.forumId != 0 else { return }
+        following = true
+        defer { following = false }
+        do {
+            if isFollowing {
+                try await FormAPI.shared.unlikeForum(
+                    forumId: current.forumId,
+                    forumName: current.forumName
+                )
+            } else {
+                try await FormAPI.shared.likeForum(
+                    forumId: current.forumId,
+                    forumName: current.forumName,
+                    hasHead: true
+                )
+            }
+            isFollowing.toggle()
+            showToast(isFollowing ? "已关注本吧" : "已取消关注")
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -310,7 +409,7 @@ struct ThreadDetailView: View {
                 try await FormAPI.shared.addStore(threadId: current.id, postId: posts.first?.id ?? 0)
             }
             stored.toggle()
-            toast = stored ? "已收藏" : "已取消收藏"
+            showToast(stored ? "已收藏" : "已取消收藏")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -319,7 +418,7 @@ struct ThreadDetailView: View {
     private func report() async {
         do {
             let check = try await FormAPI.shared.checkReport(postId: posts.first?.id ?? 0)
-            toast = check.canReport ? "已提交举报入口" : "这个帖子不能举报"
+            showToast(check.canReport ? "已提交举报入口" : "这个帖子不能举报")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -361,7 +460,11 @@ struct PostCell: View {
     let onOpenVideo: (TiebaVideo) -> Void
     let showMedia: Bool
 
-    private var subPosts: [SubPostModel] { expandedSubPosts ?? post.subPosts }
+    /// Floors show a few replies; "楼中楼默认折叠" hides even those until the cell is expanded.
+    private var subPosts: [SubPostModel] {
+        if let expandedSubPosts { return expandedSubPosts }
+        return SettingsStore.shared.subPostsCollapsed ? [] : post.subPosts
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -395,6 +498,18 @@ struct PostCell: View {
             }
 
             EmoticonText(contents: post.contents)
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = post.text
+                    } label: {
+                        Label("复制文字", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        UIPasteboard.general.string = "https://tieba.baidu.com/p/\(post.threadId)/p/\(post.id)"
+                    } label: {
+                        Label("复制楼层链接", systemImage: "link")
+                    }
+                }
 
             if !showMedia {
                 if post.video != nil || !post.images.isEmpty {

@@ -1,19 +1,35 @@
 import SwiftUI
 
-/// Search: suggestions from c/s/searchSug, then the web stack's search pages
-/// (mo/q/search/thread, forum, user), each a JSON page opened in a reader.
+/// Search: suggestions from c/s/searchSug, then the search pages (mo/q/search/thread, forum,
+/// user) as JSON, drawn natively.
 struct SearchView: View {
+    enum Kind: String, CaseIterable {
+        case thread = "帖子"
+        case forum = "吧"
+        case user = "用户"
+    }
+
     @State private var keyword = ""
     @State private var suggestions: [String] = []
     @State private var submitted: String?
     @State private var errorMessage: String?
-    @State private var showLogin = false
+    @State private var kind: Kind = .thread
+
+    @State private var threads: [SearchedThread] = []
+    @State private var forums: [SearchedForum] = []
+    @State private var users: [SearchedUser] = []
+    @State private var page = 0
+    @State private var hasMore = false
+    @State private var isLoading = false
+    @State private var history: [String] = []
 
     var body: some View {
         NavigationStack {
             List {
                 if let errorMessage {
-                    ErrorBanner(message: errorMessage)
+                    ErrorBanner(message: errorMessage) { Task { await search(reset: true) } }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
 
                 Section {
@@ -30,6 +46,38 @@ struct SearchView: View {
                     }
                 }
 
+                if submitted == nil && !history.isEmpty {
+                    Section {
+                        ForEach(history, id: \.self) { word in
+                            HStack {
+                                Button(word) { submit(word) }
+                                    .buttonStyle(.plain)
+                                Spacer()
+                                Button {
+                                    SearchHistory.shared.remove(word)
+                                    history = SearchHistory.shared.words
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2)
+                                        .foregroundStyle(OolongTheme.secondaryText)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("最近搜过")
+                            Spacer()
+                            Button("清空") {
+                                SearchHistory.shared.clear()
+                                history = []
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+
                 if !suggestions.isEmpty && submitted == nil {
                     Section("联想") {
                         ForEach(suggestions, id: \.self) { word in
@@ -39,25 +87,187 @@ struct SearchView: View {
                     }
                 }
 
-                if let submitted {
-                    Section("在贴吧搜「\(submitted)」") {
-                        NavigationLink("帖子") {
-                            SearchResultView(keyword: submitted, kind: .thread)
+                if submitted != nil {
+                    Section {
+                        Picker("范围", selection: $kind) {
+                            ForEach(Kind.allCases, id: \.self) { item in
+                                Text(item.rawValue).tag(item)
+                            }
                         }
-                        NavigationLink("吧") {
-                            SearchResultView(keyword: submitted, kind: .forum)
+                        .pickerStyle(.segmented)
+                        .onChange(of: kind) { _ in
+                            Task { await search(reset: true) }
                         }
-                        NavigationLink("用户") {
-                            SearchResultView(keyword: submitted, kind: .user)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: OolongTheme.padding, bottom: 6, trailing: OolongTheme.padding))
+
+                    results
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("搜索")
+            .task { history = SearchHistory.shared.words }
+            .toolbar {
+                if submitted != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("回到历史") {
+                            submitted = nil
+                            keyword = ""
+                            threads = []
+                            forums = []
+                            users = []
+                            errorMessage = nil
                         }
                     }
                 }
             }
-            .navigationTitle("搜索")
             .onChange(of: keyword) { value in
                 Task { await loadSuggestions(value) }
             }
         }
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        switch kind {
+        case .thread:
+            if threads.isEmpty && isLoading {
+                LoadingRow()
+            } else if threads.isEmpty && errorMessage == nil {
+                EmptyHint(title: "没有找到相关帖子", systemImage: "text.bubble", detail: nil)
+                    .listRowSeparator(.hidden)
+            }
+            ForEach(threads) { item in
+                NavigationLink {
+                    ThreadDetailView(thread: summary(of: item), forumName: item.forumName)
+                } label: {
+                    searchThreadRow(item)
+                }
+            }
+            moreRow
+
+        case .forum:
+            if forums.isEmpty && isLoading {
+                LoadingRow()
+            } else if forums.isEmpty && errorMessage == nil {
+                EmptyHint(title: "没有找到这个吧", systemImage: "square.grid.2x2", detail: nil)
+                    .listRowSeparator(.hidden)
+            }
+            ForEach(forums) { forum in
+                NavigationLink {
+                    ForumThreadListView(forumName: forum.name)
+                } label: {
+                    HStack(spacing: 10) {
+                        AvatarView(url: forum.avatarURL, name: forum.displayName, size: 40)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(forum.displayName).font(.subheadline.weight(.medium))
+                            if !forum.slogan.isEmpty {
+                                Text(forum.slogan)
+                                    .font(.caption2)
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            if !forum.concernNum.isEmpty {
+                                Text("\(forum.concernNum) 人关注")
+                                    .font(.caption2)
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                            }
+                        }
+                    }
+                }
+            }
+
+        case .user:
+            if users.isEmpty && isLoading {
+                LoadingRow()
+            } else if users.isEmpty && errorMessage == nil {
+                EmptyHint(title: "没有找到这个用户", systemImage: "person", detail: nil)
+                    .listRowSeparator(.hidden)
+            }
+            ForEach(users) { user in
+                NavigationLink {
+                    UserProfileView(uid: user.id)
+                } label: {
+                    HStack(spacing: 10) {
+                        AvatarView(url: user.portraitURL, name: user.displayName, size: 40)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(user.displayName).font(.subheadline.weight(.medium))
+                            if !user.intro.isEmpty {
+                                Text(user.intro)
+                                    .font(.caption2)
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func searchThreadRow(_ item: SearchedThread) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(item.title.isEmpty ? "（无标题）" : item.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+            if !item.content.isEmpty {
+                Text(item.content)
+                    .font(.caption)
+                    .foregroundStyle(OolongTheme.secondaryText)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 8) {
+                if !item.forumName.isEmpty {
+                    Text(item.forumName)
+                }
+                Text(item.authorName)
+                if item.replyNum > 0 {
+                    Text("\(item.replyNum) 回复")
+                }
+                Spacer()
+                Text(item.timeText)
+            }
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var moreRow: some View {
+        if hasMore {
+            if isLoading {
+                LoadingRow()
+            } else {
+                Button("加载更多") { Task { await search(reset: false) } }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    /// Turns a search hit into the summary the thread page takes.
+    private func summary(of item: SearchedThread) -> ThreadSummary {
+        ThreadSummary(
+            id: item.threadId,
+            title: item.title,
+            replyNum: item.replyNum,
+            viewNum: 0,
+            agreeNum: 0,
+            commentNum: 0,
+            createTime: item.time,
+            isTop: false,
+            isGood: false,
+            author: TiebaUser(
+                id: item.authorId,
+                name: item.authorName,
+                nameShow: item.authorName,
+                portrait: item.authorPortrait,
+                level: 0
+            ),
+            abstracts: [],
+            forumId: item.forumId,
+            forumName: item.forumName
+        )
     }
 
     private func loadSuggestions(_ value: String) async {
@@ -76,37 +286,41 @@ struct SearchView: View {
         guard !trimmed.isEmpty else { return }
         keyword = trimmed
         submitted = trimmed
-    }
-}
-
-/// One of the three search pages, opened in a web view — the same pages the Android app opens.
-struct SearchResultView: View {
-    enum Kind: String {
-        case thread = "mo/q/search/thread"
-        case forum = "mo/q/search/forum"
-        case user = "mo/q/search/user"
+        suggestions = []
+        SearchHistory.shared.add(trimmed)
+        history = SearchHistory.shared.words
+        Task { await search(reset: true) }
     }
 
-    let keyword: String
-    let kind: Kind
-
-    init(keyword: String, kind: Kind) {
-        self.keyword = keyword
-        self.kind = kind
-    }
-
-    var body: some View {
-        TiebaWebView(url: url)
-            .navigationTitle(keyword)
-            .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var url: URL {
-        var components = URLComponents(string: "https://tieba.baidu.com/" + kind.rawValue)!
-        components.queryItems = [
-            URLQueryItem(name: "word", value: keyword),
-            URLQueryItem(name: "_client_version", value: "22.10.1.0"),
-        ]
-        return components.url!
+    private func search(reset: Bool) async {
+        guard let word = submitted, !word.isEmpty else { return }
+        if reset {
+            page = 0
+            hasMore = false
+            threads = []
+            forums = []
+            users = []
+        }
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            switch kind {
+            case .thread:
+                let next = page + 1
+                let result = try await SearchAPI.shared.threads(keyword: word, page: next)
+                let fresh = result.threads.filter { item in !threads.contains { $0.id == item.id } }
+                threads.append(contentsOf: fresh)
+                hasMore = result.hasMore && !fresh.isEmpty
+                page = next
+            case .forum:
+                forums = try await SearchAPI.shared.forums(keyword: word)
+            case .user:
+                users = try await SearchAPI.shared.users(keyword: word)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }

@@ -335,6 +335,20 @@ enum PbDecode {
         return out
     }
 
+    /// tieba.Agree: agreeNum 1, hasAgree 2.
+    private static func agreeState(_ bytes: [UInt8]) -> Bool {
+        var reader = ProtoReader(bytes)
+        var agreed = false
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .varint {
+                agreed = reader.readUInt32() != 0
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return agreed
+    }
+
     static func post(_ bytes: [UInt8], users: [Int64: TiebaUser] = [:]) -> PostModel {
         var reader = ProtoReader(bytes)
         var id: UInt64 = 0
@@ -347,6 +361,7 @@ enum PbDecode {
         var author: TiebaUser?
         var threadId: Int64 = 0
         var video: TiebaVideo?
+        var hasAgree = false
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readUInt64()
@@ -359,13 +374,14 @@ enum PbDecode {
             case (23, .lengthDelimited): author = user(reader.readBytes())
             case (46, .varint): threadId = reader.readInt64()
             case (29, .lengthDelimited): video = self.video(reader.readBytes())
+            case (37, .lengthDelimited): hasAgree = agreeState(reader.readBytes())
             default: reader.skip(tag.wire)
             }
         }
         return PostModel(
             id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
             author: author ?? users[authorId], subPostNumber: subPostNumber, subPosts: subs,
-            threadId: threadId, video: video
+            threadId: threadId, video: video, hasAgree: hasAgree
         )
     }
 

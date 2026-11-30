@@ -54,6 +54,10 @@ struct ForumSummary: Identifiable, Hashable {
     let avatar: String
     let memberNum: Int
     let postNum: Int
+    /// The account's level in the forum, and whether today's sign-in is already done; forumGuide
+    /// sends both and one-click sign-in needs them.
+    var level: Int = 0
+    var isSigned: Bool = false
 
     var avatarURL: URL? { avatar.isEmpty ? nil : URL(string: avatar) }
 }
@@ -126,6 +130,8 @@ struct PostModel: Identifiable, Hashable {
     let author: TiebaUser?
     let subPostNumber: Int
     let subPosts: [SubPostModel]
+    /// Whether this account already liked the post, from Post.agree 37 (hasAgree 2).
+    var hasAgree: Bool = false
     let threadId: Int64
     /// The video in this post, when it has one.
     var video: TiebaVideo? = nil

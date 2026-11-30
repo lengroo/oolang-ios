@@ -13,6 +13,8 @@ struct ForumThreadListView: View {
     @State private var sortType = 0
     @State private var viewerImages: [RichContent] = []
     @State private var showViewer = false
+    @State private var following = false
+    @State private var followBusy = false
 
     init(forumName: String) {
         self.forumName = forumName
@@ -22,7 +24,12 @@ struct ForumThreadListView: View {
         List {
             if let forum {
                 Section {
-                    ForumHeaderView(forum: forum)
+                    ForumHeaderView(
+                        forum: forum,
+                        isFollowing: following,
+                        busy: followBusy,
+                        onToggleFollow: { Task { await toggleFollow() } }
+                    )
                         .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
                 }
             }
@@ -40,6 +47,13 @@ struct ForumThreadListView: View {
             Section {
                 if threads.isEmpty && isLoading {
                     LoadingRow()
+                } else if threads.isEmpty && errorMessage == nil {
+                    EmptyHint(
+                        title: '这个吧还没有帖子',
+                        systemImage: 'text.bubble',
+                        detail: '下拉可以刷新再看一次'
+                    )
+                    .listRowSeparator(.hidden)
                 }
                 ForEach(threads) { thread in
                     NavigationLink {
@@ -80,6 +94,13 @@ struct ForumThreadListView: View {
                     Image(systemName: "arrow.up.arrow.down")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    ForumSearchView(forumName: forumName, forumId: forum?.id ?? 0)
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+            }
         }
         .refreshable { await reload() }
         .task { await reload() }
@@ -91,14 +112,33 @@ struct ForumThreadListView: View {
         }
     }
 
+    /// Follows or unfollows the forum this list shows, then keeps the header in step.
+    private func toggleFollow() async {
+        guard let forum, forum.id != 0 else { return }
+        guard !followBusy else { return }
+        followBusy = true
+        defer { followBusy = false }
+        do {
+            if following {
+                try await FormAPI.shared.unlikeForum(forumId: forum.id, forumName: forum.name)
+            } else {
+                try await FormAPI.shared.likeForum(forumId: forum.id, forumName: forum.name, hasHead: true)
+            }
+            following.toggle()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         threads = []
         hasMore = true
-        await loadMore()
+        await loadMore(refresh: true)
     }
 
-    private func loadMore() async {
+    private func loadMore(refresh: Bool = false) async {
         guard !isLoading, hasMore else { return }
         isLoading = true
         errorMessage = nil
@@ -109,9 +149,13 @@ struct ForumThreadListView: View {
                 forumName: forumName,
                 page: next,
                 sortType: sortType,
-                loadType: next == 1 ? 1 : 3
+                loadType: next == 1 ? 1 : 3,
+                refresh: refresh && next == 1
             )
-            if let detail = result.forum, detail.id != 0 { forum = detail }
+            if let detail = result.forum, detail.id != 0 {
+                forum = detail
+                following = detail.isLike
+            }
             let fresh = result.threads.filter { thread in
                 !threads.contains { $0.id == thread.id }
             }
@@ -128,6 +172,9 @@ struct ForumThreadListView: View {
 /// The forum's own header: avatar, name, member and thread counts, the level the account is at.
 struct ForumHeaderView: View {
     let forum: ForumDetail
+    var isFollowing: Bool = false
+    var busy: Bool = false
+    var onToggleFollow: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -151,6 +198,19 @@ struct ForumHeaderView: View {
                 .foregroundStyle(OolongTheme.secondaryText)
             }
             Spacer()
+            if let onToggleFollow {
+                Button(action: onToggleFollow) {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(isFollowing ? "已关注" : "关注")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(isFollowing ? OolongTheme.secondaryText : OolongTheme.accent)
+                .disabled(busy)
+            }
         }
     }
 }

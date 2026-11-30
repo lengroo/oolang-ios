@@ -12,7 +12,16 @@ struct ThreadStoreView: View {
             if let errorMessage {
                 ErrorBanner(message: errorMessage) { Task { await reload() } }
             }
-            if threads.isEmpty && isLoading { LoadingRow() }
+            if threads.isEmpty && isLoading {
+                LoadingRow()
+            } else if threads.isEmpty && errorMessage == nil {
+                EmptyHint(
+                    title: '还没有收藏',
+                    systemImage: 'bookmark',
+                    detail: '在帖子的菜单里可以收藏'
+                )
+                .listRowSeparator(.hidden)
+            }
             ForEach(threads) { thread in
                 NavigationLink {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)
@@ -35,6 +44,7 @@ struct ThreadStoreView: View {
     }
 
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         threads = []
         await loadMore()

@@ -76,6 +76,27 @@ struct PhotoImage: View {
     var contentMode: ContentMode = .fill
 
     @StateObject private var loader = RemoteImageLoader()
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var asked = false
+    @ObservedObject private var network = NetworkMonitor.shared
+
+    /// A picture waits for a tap when the setting says never to fetch on its own, or asks for a
+    /// tap on cellular because "仅 Wi-Fi 加载大图" is chosen.
+    private var waitsForTap: Bool {
+        guard !asked else { return false }
+        switch SettingsStore.shared.imageLoadType {
+        case 2: return true
+        case 1: return !network.isOnWiFi
+        default: return false
+        }
+    }
+
+    /// Dark mode dims pictures unless the setting turns that off, which keeps a bright screenshot
+    /// from glare in a dark room.
+    private var dimming: Double {
+        guard colorScheme == .dark, SettingsStore.shared.imageDarkenWhenNightMode else { return 0 }
+        return 0.18
+    }
 
     var body: some View {
         ZStack {
@@ -90,13 +111,29 @@ struct PhotoImage: View {
                             .font(.title3)
                             .foregroundStyle(OolongTheme.secondaryText)
                     )
+            } else if waitsForTap {
+                Color(uiColor: .tertiarySystemFill)
+                    .overlay(
+                        Image(systemName: "photo.badge.arrow.down")
+                            .font(.title3)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    )
+                    .onTapGesture { asked = true }
             } else {
                 Color(uiColor: .tertiarySystemFill)
                     .overlay(ProgressView().controlSize(.small))
             }
         }
+        .overlay(Color.black.opacity(dimming).allowsHitTesting(false))
         .task(id: url) {
+            // A new address in the same row is a new picture: the tap that released the last one
+            // must not release this one too.
+            asked = false
+            guard !waitsForTap else { return }
             loader.load(url)
+        }
+        .onChange(of: asked) { value in
+            if value { loader.load(url) }
         }
     }
 }

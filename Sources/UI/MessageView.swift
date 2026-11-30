@@ -43,6 +43,14 @@ struct MessageView: View {
                 LoadingRow()
             }
 
+            if selected == .agreeMe && agrees.isEmpty && !isLoading {
+                EmptyHint(
+                    title: '还没有人赞过你',
+                    systemImage: 'hand.thumbsup',
+                    detail: '发点有意思的帖子试试'
+                )
+                .listRowSeparator(.hidden)
+            }
             if selected == .agreeMe {
                 ForEach(agrees) { item in
                     VStack(alignment: .leading, spacing: 6) {
@@ -63,6 +71,14 @@ struct MessageView: View {
                     .padding(.vertical, 2)
                 }
             } else {
+                if feeds.isEmpty && !isLoading {
+                    EmptyHint(
+                        title: '暂时没有新回复',
+                        systemImage: 'bubble.left.and.bubble.right',
+                        detail: nil
+                    )
+                    .listRowSeparator(.hidden)
+                }
                 ForEach(feeds, id: \.id) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
@@ -98,6 +114,7 @@ struct MessageView: View {
     }
 
     private func reload() async {
+        guard !isLoading else { return }
         page = 0
         feeds = []
         agrees = []
