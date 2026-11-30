@@ -22,7 +22,6 @@ struct ExploreView: View {
     @State private var lastRequestUnix: Int64 = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
-    @State private var showLogin = false
     @State private var viewerImages: [RichContent] = []
     @State private var viewerIndex = 0
     @State private var showViewer = false
@@ -30,6 +29,8 @@ struct ExploreView: View {
     @State private var dislikedThreadIds: Set<Int64> = []
     @State private var dislikedForumIds: Set<Int64> = []
     @State private var hasMore = true
+    /// The like and open actions for this list's rows.
+    @StateObject private var rowActions = ThreadRowActions()
 
     var body: some View {
         NavigationStack {
@@ -90,11 +91,23 @@ struct ExploreView: View {
                         NavigationLink {
                             ThreadDetailView(thread: thread, forumName: thread.forumName)
                         } label: {
-                            ExploreRow(thread: thread) { index in
-                                viewerImages = thread.previewImages
-                                viewerIndex = index
-                                showViewer = true
-                            }
+                            ExploreRow(
+                                thread: thread,
+                                onOpenImage: { index in
+                                    viewerImages = thread.previewImages
+                                    viewerIndex = index
+                                    showViewer = true
+                                },
+                                isLiked: rowActions.isLiked(thread),
+                                onAgree: {
+                                    Task {
+                                        if let message = await rowActions.agree(thread, account: account) {
+                                            errorMessage = message
+                                        }
+                                    }
+                                },
+                                onOpenThread: { rowActions.selectedThread = thread }
+                            )
                         }
                         .task {
                             if thread.id == threads.last?.id { await loadMore() }
@@ -131,7 +144,10 @@ struct ExploreView: View {
                     Task { await reload() }
                 }
             }
-            .sheet(isPresented: $showLogin) { WebLoginView().environmentObject(account) }
+            .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
+            .navigationDestination(item: $rowActions.selectedThread) { thread in
+                ThreadDetailView(thread: thread, forumName: thread.forumName)
+            }
             .fullScreenCover(isPresented: $showViewer) {
                 PhotoViewer(images: viewerImages, startIndex: viewerIndex)
             }
@@ -168,7 +184,7 @@ struct ExploreView: View {
                 hasMore = result.page.hasMore && !fresh.isEmpty
                 page += 1
             case .following:
-                guard account.isSignedIn else { showLogin = true; return }
+                guard account.isSignedIn else { rowActions.showLogin = true; return }
                 let result = try await ProtobufAPI.shared.userLike(pageTag: pageTag, lastRequestUnix: lastRequestUnix)
                 let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
                 threads.append(contentsOf: fresh)
@@ -194,7 +210,7 @@ struct ExploreView: View {
     /// Tells the server this thread is not wanted, and hides it here too — the thread itself
     /// for 不感兴趣, the whole forum for 屏蔽这个吧.
     private func dislike(_ thread: ThreadSummary, reasonId: Int, extra: String) async {
-        guard account.isSignedIn else { showLogin = true; return }
+        guard account.isSignedIn else { rowActions.showLogin = true; return }
         let clickTime = Int64(Date().timeIntervalSince1970 * 1000)
         do {
             try await FormAPI.shared.submitDislike(
@@ -229,6 +245,17 @@ struct ExploreView: View {
 struct ExploreRow: View {
     let thread: ThreadSummary
     var onOpenImage: ((Int) -> Void)?
+    /// Whether the thread shows as liked: the server's hasAgree, flipped by a tap
+    /// on this row's like button since the list last loaded.
+    var isLiked: Bool = false
+    var onAgree: (() -> Void)?
+    var onOpenThread: (() -> Void)?
+
+    /// The like count as shown: the server's number, moved by one when this row's
+    /// like button flipped the state away from what the server said.
+    private var shownAgreeNum: Int {
+        thread.agreeNum + (isLiked && !thread.hasAgree ? 1 : 0) - (!isLiked && thread.hasAgree ? 1 : 0)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -256,14 +283,31 @@ struct ExploreRow: View {
                     .lineLimit(3)
             }
             PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
-            HStack(spacing: 10) {
-                Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
-                Label(thread.agreeNum.abbreviated, systemImage: "hand.thumbsup")
+            // Real buttons, not labels: the like button likes the thread from the
+            // list, the comment button opens it. Both are padded to a tappable
+            // height with room above, so a tap aimed here cannot land on the
+            // picture grid right above it and open the viewer instead.
+            HStack(spacing: 16) {
+                Button(action: { onOpenThread?() }) {
+                    Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Button(action: { onAgree?() }) {
+                    Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isLiked ? OolongTheme.accent : OolongTheme.secondaryText)
                 Spacer()
                 Label(thread.viewNum.abbreviated, systemImage: "eye")
+                    .padding(.vertical, 6)
             }
             .font(.caption2)
             .foregroundStyle(OolongTheme.secondaryText)
+            .padding(.top, 2)
         }
         .padding(.vertical, 3)
     }

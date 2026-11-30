@@ -2,11 +2,14 @@ import SwiftUI
 
 /// 我的收藏, from c/f/post/threadstore.
 struct ThreadStoreView: View {
+    @EnvironmentObject private var account: AccountModel
     @State private var threads: [ThreadSummary] = []
     @State private var page = 0
     @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// The like and open actions for this list's rows.
+    @StateObject private var rowActions = ThreadRowActions()
 
     var body: some View {
         List {
@@ -27,7 +30,18 @@ struct ThreadStoreView: View {
                 NavigationLink {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)
                 } label: {
-                    ThreadRowView(thread: thread)
+                    ThreadRowView(
+                        thread: thread,
+                        isLiked: rowActions.isLiked(thread),
+                        onAgree: {
+                            Task {
+                                if let message = await rowActions.agree(thread, account: account) {
+                                    errorMessage = message
+                                }
+                            }
+                        },
+                        onOpenThread: { rowActions.selectedThread = thread }
+                    )
                 }
                 .task {
                     if thread.id == threads.last?.id { await loadMore() }
@@ -42,6 +56,10 @@ struct ThreadStoreView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
         .task { await reload() }
+        .navigationDestination(item: $rowActions.selectedThread) { thread in
+            ThreadDetailView(thread: thread, forumName: thread.forumName)
+        }
+        .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
     }
 
     private func reload() async {

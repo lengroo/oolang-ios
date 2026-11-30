@@ -113,6 +113,12 @@ struct ThreadSummary: Identifiable, Hashable {
     /// The reasons the recommendation itself offers for not wanting this thread,
     /// from ThreadPersonalized.dislikeResource; empty when it carries none.
     var dislikeOptions: [DislikeOption] = []
+    /// The first floor's post id, from ThreadInfo.firstPostId 40; the agree call for
+    /// the thread itself needs it, and it is 0 when the server did not send it.
+    var firstPostId: Int64 = 0
+    /// Whether this account already liked the thread, from ThreadInfo.agree 126
+    /// (Agree.hasAgree 2); false when the server did not say.
+    var hasAgree: Bool = false
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
     /// The thread's preview text: the abstracts' text and pictures, in order.

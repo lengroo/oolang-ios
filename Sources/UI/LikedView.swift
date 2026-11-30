@@ -16,6 +16,9 @@ struct LikedView: View {
     @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @EnvironmentObject private var account: AccountModel
+    /// The like and open actions for this list's rows.
+    @StateObject private var rowActions = ThreadRowActions()
 
     var body: some View {
         List {
@@ -53,7 +56,18 @@ struct LikedView: View {
                     NavigationLink {
                         ThreadDetailView(thread: thread, forumName: thread.forumName)
                     } label: {
-                        ThreadRowView(thread: thread)
+                        ThreadRowView(
+                            thread: thread,
+                            isLiked: rowActions.isLiked(thread),
+                            onAgree: {
+                                Task {
+                                    if let message = await rowActions.agree(thread, account: account) {
+                                        errorMessage = message
+                                    }
+                                }
+                            },
+                            onOpenThread: { rowActions.selectedThread = thread }
+                        )
                     }
                 }
             } else {
@@ -99,6 +113,10 @@ struct LikedView: View {
         .task {
             await loadMore()
         }
+        .navigationDestination(item: $rowActions.selectedThread) { thread in
+            ThreadDetailView(thread: thread, forumName: thread.forumName)
+        }
+        .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
     }
 
     /// One reply the user liked, under the thread it was made in.

@@ -12,6 +12,9 @@ struct TopicDetailView: View {
     @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @EnvironmentObject private var account: AccountModel
+    /// The like and open actions for this list's rows.
+    @StateObject private var rowActions = ThreadRowActions()
 
     private var shown: HotTopic { detail ?? topic }
 
@@ -84,7 +87,18 @@ struct TopicDetailView: View {
                     NavigationLink {
                         ThreadDetailView(thread: thread, forumName: thread.forumName)
                     } label: {
-                        ThreadRowView(thread: thread)
+                        ThreadRowView(
+                            thread: thread,
+                            isLiked: rowActions.isLiked(thread),
+                            onAgree: {
+                                Task {
+                                    if let message = await rowActions.agree(thread, account: account) {
+                                        errorMessage = message
+                                    }
+                                }
+                            },
+                            onOpenThread: { rowActions.selectedThread = thread }
+                        )
                     }
                     .task {
                         if thread.id == threads.last?.id { await loadMore() }
@@ -100,6 +114,10 @@ struct TopicDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
         .task { await reload() }
+        .navigationDestination(item: $rowActions.selectedThread) { thread in
+            ThreadDetailView(thread: thread, forumName: thread.forumName)
+        }
+        .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
     }
 
     private func reload() async {

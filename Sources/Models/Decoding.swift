@@ -266,6 +266,8 @@ enum PbDecode {
         var video: TiebaVideo?
         var media: [RichContent] = []
         var poll: Poll?
+        var firstPostId: Int64 = 0
+        var hasAgree = false
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readInt64()
@@ -280,10 +282,12 @@ enum PbDecode {
             case (22, .lengthDelimited): media.append(self.media(reader.readBytes()))
             case (27, .varint): forumId = reader.readInt64()
             case (28, .lengthDelimited): forumName = reader.readString()
+            case (40, .varint): firstPostId = reader.readInt64()
             case (45, .varint): createTime = Int(reader.readInt32())
             case (56, .varint): authorId = reader.readInt64()
             case (74, .lengthDelimited): poll = pollInfo(reader.readBytes())
             case (124, .varint): agreeNum = Int(reader.readInt32())
+            case (126, .lengthDelimited): hasAgree = agreeHasAgree(reader.readBytes())
             case (79, .lengthDelimited): video = self.video(reader.readBytes())
             default: reader.skip(tag.wire)
             }
@@ -292,8 +296,21 @@ enum PbDecode {
             id: id, title: title, replyNum: replyNum, viewNum: viewNum, agreeNum: agreeNum,
             commentNum: commentNum, createTime: createTime, isTop: isTop, isGood: isGood,
             author: author ?? users[authorId], abstracts: abstracts,
-            forumId: forumId, forumName: forumName, video: video, media: media, poll: poll
+            forumId: forumId, forumName: forumName, video: video, media: media, poll: poll,
+            firstPostId: firstPostId, hasAgree: hasAgree
         )
+    }
+
+    /// Agree, field 126 of ThreadInfo: hasAgree 2 says whether this account liked it.
+    private static func agreeHasAgree(_ bytes: [UInt8]) -> Bool {
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (2, .varint): return reader.readInt32() != 0
+            default: reader.skip(tag.wire)
+            }
+        }
+        return false
     }
 
     /// PollInfo, field 74 of ThreadInfo.

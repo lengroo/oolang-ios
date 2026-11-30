@@ -4,6 +4,7 @@ import SwiftUI
 struct ForumThreadListView: View {
     let forumName: String
 
+    @EnvironmentObject private var account: AccountModel
     @State private var forum: ForumDetail?
     @State private var threads: [ThreadSummary] = []
     @State private var page = 0
@@ -14,6 +15,8 @@ struct ForumThreadListView: View {
     @State private var viewerImages: [RichContent] = []
     @State private var viewerIndex = 0
     @State private var showViewer = false
+    /// The like and open actions for this list's rows.
+    @StateObject private var rowActions = ThreadRowActions()
     @State private var following = false
     @State private var followBusy = false
     @State private var tabs: [ForumTab] = []
@@ -80,11 +83,23 @@ struct ForumThreadListView: View {
                     NavigationLink {
                         ThreadDetailView(thread: thread, forumName: forumName)
                     } label: {
-                        ThreadRowView(thread: thread) { index in
-                            viewerImages = thread.previewImages
-                            viewerIndex = index
-                            showViewer = true
-                        }
+                        ThreadRowView(
+                            thread: thread,
+                            onOpenImage: { index in
+                                viewerImages = thread.previewImages
+                                viewerIndex = index
+                                showViewer = true
+                            },
+                            isLiked: rowActions.isLiked(thread),
+                            onAgree: {
+                                Task {
+                                    if let message = await rowActions.agree(thread, account: account) {
+                                        errorMessage = message
+                                    }
+                                }
+                            },
+                            onOpenThread: { rowActions.selectedThread = thread }
+                        )
                     }
                     .task {
                         if thread.id == threads.last?.id { await loadMore() }
@@ -133,6 +148,10 @@ struct ForumThreadListView: View {
         }
         .refreshable { await reload() }
         .task { await reload() }
+        .navigationDestination(item: $rowActions.selectedThread) { thread in
+            ThreadDetailView(thread: thread, forumName: forumName)
+        }
+        .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
         .fullScreenCover(isPresented: $showViewer) {
             PhotoViewer(images: viewerImages, startIndex: viewerIndex)
         }
@@ -326,6 +345,17 @@ struct ForumHeaderView: View {
 struct ThreadRowView: View {
     let thread: ThreadSummary
     var onOpenImage: ((Int) -> Void)?
+    /// Whether the thread shows as liked: the server's hasAgree, flipped by a tap
+    /// on this row's like button since the list last loaded.
+    var isLiked: Bool = false
+    var onAgree: (() -> Void)?
+    var onOpenThread: (() -> Void)?
+
+    /// The like count as shown: the server's number, moved by one when this row's
+    /// like button flipped the state away from what the server said.
+    private var shownAgreeNum: Int {
+        thread.agreeNum + (isLiked && !thread.hasAgree ? 1 : 0) - (!isLiked && thread.hasAgree ? 1 : 0)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -360,22 +390,37 @@ struct ThreadRowView: View {
 
             PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
 
-            HStack(spacing: 10) {
+            // Real buttons, not labels: the like button likes the thread from the
+            // list, the comment button opens it. Both are padded to a tappable
+            // height with room above, so a tap aimed here cannot land on the
+            // picture grid right above it and open the viewer instead.
+            HStack(spacing: 16) {
                 if thread.video != nil {
                     Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
                         .labelStyle(.titleAndIcon)
                         .font(.caption2)
                         .foregroundStyle(OolongTheme.accent)
                 }
-                Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
-                if thread.agreeNum > 0 {
-                    Label(thread.agreeNum.abbreviated, systemImage: "hand.thumbsup")
+                Button(action: { onOpenThread?() }) {
+                    Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                Button(action: { onAgree?() }) {
+                    Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isLiked ? OolongTheme.accent : OolongTheme.secondaryText)
                 Spacer()
                 Label(thread.viewNum.abbreviated, systemImage: "eye")
+                    .padding(.vertical, 6)
             }
             .font(.caption2)
             .foregroundStyle(OolongTheme.secondaryText)
+            .padding(.top, 2)
         }
         .padding(.vertical, 4)
     }
