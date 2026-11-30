@@ -116,25 +116,30 @@ struct PreviewImageGrid: View {
                 spacing: 6
             ) {
                 ForEach(shown.indices, id: \.self) { index in
-                    Button {
-                        onOpen?(index)
-                    } label: {
-                        ZStack {
-                            PhotoImage(url: shown[index].imageURL)
-                                .aspectRatio(1, contentMode: .fill)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .clipped()
-                            if index == 2, images.count > 3 {
-                                Color.black.opacity(0.45)
-                                Text("+\(images.count - 3)")
-                                    .font(.headline)
-                                    .foregroundStyle(.white)
-                            }
+                    // A plain tap area, not a Button: the cell is exactly this square
+                    // and only a tap inside it opens the viewer. The Button version
+                    // let its label's unbounded frame reach past the visible picture,
+                    // so a tap aimed at the title above it opened the viewer instead
+                    // of the thread; taps outside the square fall through to the
+                    // row's NavigationLink and open the thread.
+                    ZStack {
+                        PhotoImage(url: shown[index].imageURL)
+                            .aspectRatio(1, contentMode: .fill)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                        if index == 2, images.count > 3 {
+                            Color.black.opacity(0.45)
+                            Text("+\(images.count - 3)")
+                                .font(.headline)
+                                .foregroundStyle(.white)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                    .contentShape(Rectangle())
+                    .onTapGesture { onOpen?(index) }
+                    .accessibilityAddTraits(.isButton)
                 }
             }
             .padding(.top, 2)
