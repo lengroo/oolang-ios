@@ -13,8 +13,8 @@ final class ThreadRowActions: ObservableObject {
     /// navigationDestination(item:) needs iOS 17, and this project targets iOS 16.
     var isThreadPresented: Binding<Bool> {
         Binding(
-            get: { selectedThread != nil },
-            set: { if !$0 { selectedThread = nil } }
+            get: { self.selectedThread != nil },
+            set: { if !$0 { self.selectedThread = nil } }
         )
     }
     /// Like flips made from this list, keyed by thread id: the server's hasAgree
