@@ -9,6 +9,14 @@ final class ThreadRowActions: ObservableObject {
     /// not depend on the row's own tap.
     @Published var selectedThread: ThreadSummary?
     @Published var showLogin = false
+    /// A Bool binding for the iOS 16 navigationDestination(isPresented:) form:
+    /// navigationDestination(item:) needs iOS 17, and this project targets iOS 16.
+    var isThreadPresented: Binding<Bool> {
+        Binding(
+            get: { selectedThread != nil },
+            set: { if !$0 { selectedThread = nil } }
+        )
+    }
     /// Like flips made from this list, keyed by thread id: the server's hasAgree
     /// is the base, a tap here overrides it until the list reloads.
     @Published private(set) var agreeOverrides: [Int64: Bool] = [:]

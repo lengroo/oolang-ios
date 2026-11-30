@@ -113,8 +113,10 @@ struct LikedView: View {
         .task {
             await loadMore()
         }
-        .navigationDestination(item: $rowActions.selectedThread) { thread in
-            ThreadDetailView(thread: thread, forumName: thread.forumName)
+        .navigationDestination(isPresented: rowActions.isThreadPresented) {
+            if let thread = rowActions.selectedThread {
+                ThreadDetailView(thread: thread, forumName: thread.forumName)
+            }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
     }

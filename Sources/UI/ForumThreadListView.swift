@@ -148,8 +148,10 @@ struct ForumThreadListView: View {
         }
         .refreshable { await reload() }
         .task { await reload() }
-        .navigationDestination(item: $rowActions.selectedThread) { thread in
-            ThreadDetailView(thread: thread, forumName: forumName)
+        .navigationDestination(isPresented: rowActions.isThreadPresented) {
+            if let thread = rowActions.selectedThread {
+                ThreadDetailView(thread: thread, forumName: forumName)
+            }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
         .fullScreenCover(isPresented: $showViewer) {
