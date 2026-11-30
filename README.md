@@ -76,6 +76,11 @@ iPhone 的包只能在 macOS 上用 Xcode 编（本机是 proot Linux）。
 1. **GitHub Actions**：推仓库，`.github/workflows/ios.yml` 在 macos-15（Xcode 16）上
    `xcodegen` + `xcodebuild archive`（`CODE_SIGNING_ALLOWED=NO`），产出未签名
    `Oolong-unsigned.ipa` artifact。
+
+   `sign-ipa` 这个 job 只在你手动触发（`workflow_dispatch`）时进入；进入后先跑一步
+   `Check signing secrets` 看仓库里有没有 `P12_BASE64`，没有就把它后面所有步骤跳过。
+   这样少证书时不会把工作流写成失败，但也不会产出 `Oolong-signed-ipa` —— 日志里那一步
+   显示 `has_cert=false` 就是没配证书。
 2. **自己的 Mac**：`brew install xcodegen && ./scripts/build_ipa.sh`。
 
 手机上重签：

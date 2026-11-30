@@ -262,9 +262,7 @@ struct FollowedForumCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(spacing: 6) {
-                PhotoImage(url: forum.avatarURL)
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                AvatarView(url: forum.avatarURL, name: forum.name, size: 52)
 
                 Text(forum.name)
                     .font(.caption.weight(.medium))

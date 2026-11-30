@@ -66,8 +66,12 @@
     <string>把帖子里的图片存到相册</string>
     <key>NSAppTransportSecurity</key>
     <dict>
+        <!-- Tieba serves pictures and avatars from both https and http on the same CDN host,
+             so the plain-http loads have to be allowed or half the pictures stay blank. -->
         <key>NSAllowsArbitraryLoads</key>
-        <false/>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
     </dict>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>

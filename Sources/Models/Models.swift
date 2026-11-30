@@ -29,10 +29,22 @@ struct RichContent: Identifiable, Hashable {
     let bigSrc: String
     let width: Int
     let height: Int
+    /// Newer servers put the picture on their CDN and leave src/bigSrc empty: cdnSrc is the small
+    /// copy, bigCdnSrc the large one, originSrc the untouched upload.
+    var cdnSrc: String = ""
+    var bigCdnSrc: String = ""
+    var originSrc: String = ""
 
     /// Types the client renders as an image rather than text.
-    var isImage: Bool { type == 3 && !src.isEmpty }
-    var imageURL: URL? { let raw = bigSrc.isEmpty ? src : bigSrc; return URL(string: raw) }
+    var isImage: Bool { imageURL != nil }
+
+    /// The best copy of the picture the response offered, widest first.
+    var imageURL: URL? {
+        for raw in [bigCdnSrc, cdnSrc, bigSrc, src, originSrc] where !raw.isEmpty {
+            if let url = URL(string: raw) { return url }
+        }
+        return nil
+    }
 }
 
 /// A forum as a list shows it, from LoginForumInfo / SimpleForum.
@@ -89,15 +101,20 @@ struct ThreadSummary: Identifiable, Hashable {
     let forumName: String
     /// The thread's video, when it has one.
     var video: TiebaVideo? = nil
+    /// The pictures the thread carries, from ThreadInfo.media 22 — the list previews these.
+    var media: [RichContent] = []
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
     /// The thread's preview text: the abstracts' text and pictures, in order.
     var previewText: String {
         abstracts.map { content in
-            content.type == 3 ? "[图片]" : content.text
+            content.isImage ? "[图片]" : content.text
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    var previewImages: [RichContent] { abstracts.filter { $0.isImage } }
+    var previewImages: [RichContent] {
+        let fromText = abstracts.filter { $0.isImage }
+        return fromText.isEmpty ? media : fromText
+    }
 }
 
 /// One reply in a thread, from tieba.Post.
@@ -114,7 +131,7 @@ struct PostModel: Identifiable, Hashable {
     var video: TiebaVideo? = nil
 
     var text: String {
-        contents.map { $0.type == 3 ? "" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        contents.map { $0.isImage ? "" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var images: [RichContent] { contents.filter { $0.isImage } }
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(time)) }
@@ -130,7 +147,7 @@ struct SubPostModel: Identifiable, Hashable {
     let author: TiebaUser?
 
     var text: String {
-        contents.map { $0.type == 3 ? "[图片]" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        contents.map { $0.isImage ? "[图片]" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(time)) }
 }
@@ -174,7 +191,7 @@ struct UserPostItem: Identifiable {
     var id: Int64 { postId != 0 ? postId : threadId }
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
     var text: String {
-        contents.map { $0.type == 3 ? "[图片]" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        contents.map { $0.isImage ? "[图片]" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

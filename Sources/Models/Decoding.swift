@@ -42,6 +42,9 @@ enum PbDecode {
         var bigSrc = ""
         var width = 0
         var height = 0
+        var cdnSrc = ""
+        var bigCdnSrc = ""
+        var originSrc = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): type = Int(reader.readInt32())
@@ -49,12 +52,49 @@ enum PbDecode {
             case (3, .lengthDelimited): link = reader.readString()
             case (4, .lengthDelimited): src = reader.readString()
             case (6, .lengthDelimited): bigSrc = reader.readString()
+            case (8, .lengthDelimited): cdnSrc = reader.readString()
+            case (9, .lengthDelimited): bigCdnSrc = reader.readString()
             case (18, .varint): width = Int(reader.readUInt32())
             case (19, .varint): height = Int(reader.readUInt32())
+            case (25, .lengthDelimited): originSrc = reader.readString()
             default: reader.skip(tag.wire)
             }
         }
-        return RichContent(type: type, text: text, link: link, src: src, bigSrc: bigSrc, width: width, height: height)
+        return RichContent(
+            type: type, text: text, link: link, src: src, bigSrc: bigSrc,
+            width: width, height: height,
+            cdnSrc: cdnSrc, bigCdnSrc: bigCdnSrc, originSrc: originSrc
+        )
+    }
+
+    /// tieba.Media: smallPic 2, bigPic 3, srcPic 8, width 10, height 11, originPic 15.
+    static func media(_ bytes: [UInt8]) -> RichContent {
+        var reader = ProtoReader(bytes)
+        var type = 0
+        var small = ""
+        var big = ""
+        var src = ""
+        var origin = ""
+        var width = 0
+        var height = 0
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): type = Int(reader.readInt32())
+            case (2, .lengthDelimited): small = reader.readString()
+            case (3, .lengthDelimited): big = reader.readString()
+            case (8, .lengthDelimited): src = reader.readString()
+            case (10, .varint): width = Int(reader.readUInt32())
+            case (11, .varint): height = Int(reader.readUInt32())
+            case (15, .lengthDelimited): origin = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return RichContent(
+            type: type, text: "", link: "",
+            src: src.isEmpty ? small : src,
+            bigSrc: big, width: width, height: height,
+            originSrc: origin
+        )
     }
 
     /// tieba.Abstract, the thread list's preview runs.
@@ -64,16 +104,23 @@ enum PbDecode {
         var text = ""
         var link = ""
         var src = ""
+        var cdnSrc = ""
+        var bigCdnSrc = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): type = Int(reader.readInt32())
             case (2, .lengthDelimited): text = reader.readString()
             case (3, .lengthDelimited): link = reader.readString()
             case (4, .lengthDelimited): src = reader.readString()
+            case (8, .lengthDelimited): cdnSrc = reader.readString()
+            case (9, .lengthDelimited): bigCdnSrc = reader.readString()
             default: reader.skip(tag.wire)
             }
         }
-        return RichContent(type: type, text: text, link: link, src: src, bigSrc: "", width: 0, height: 0)
+        return RichContent(
+            type: type, text: text, link: link, src: src, bigSrc: "",
+            width: 0, height: 0, cdnSrc: cdnSrc, bigCdnSrc: bigCdnSrc
+        )
     }
 
     /// tieba.VideoInfo: videoUrl 2, videoDuration 3, videoWidth 4, videoHeight 5,
@@ -106,6 +153,23 @@ enum PbDecode {
     }
 
     // MARK: - Page
+
+    /// The people a page mentions. Recent servers leave the author out of a post and send it once
+    /// in user_list instead, keyed by author_id, so a page is scanned for that table first.
+    private static func userTable(_ data: [UInt8], listField: Int) -> [Int64: TiebaUser] {
+        var users: [Int64: TiebaUser] = [:]
+        var scan = ProtoReader(data)
+        while let tag = scan.nextTag() {
+            if (tag.field == listField || tag.field == 1), tag.wire == .lengthDelimited {
+                if let person = user(scan.readBytes()) {
+                    users[person.id] = person
+                }
+            } else {
+                scan.skip(tag.wire)
+            }
+        }
+        return users
+    }
 
     static func page(_ bytes: [UInt8]) -> PageInfo {
         var reader = ProtoReader(bytes)
@@ -183,9 +247,10 @@ enum PbDecode {
 
     // MARK: - Threads
 
-    static func thread(_ bytes: [UInt8]) -> ThreadSummary {
+    static func thread(_ bytes: [UInt8], users: [Int64: TiebaUser] = [:]) -> ThreadSummary {
         var reader = ProtoReader(bytes)
         var id: Int64 = 0
+        var authorId: Int64 = 0
         var title = ""
         var replyNum = 0
         var viewNum = 0
@@ -199,6 +264,7 @@ enum PbDecode {
         var forumId: Int64 = 0
         var forumName = ""
         var video: TiebaVideo?
+        var media: [RichContent] = []
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readInt64()
@@ -210,9 +276,11 @@ enum PbDecode {
             case (18, .lengthDelimited): author = user(reader.readBytes())
             case (20, .varint): commentNum = Int(reader.readInt32())
             case (21, .lengthDelimited): abstracts.append(abstract(reader.readBytes()))
+            case (22, .lengthDelimited): media.append(self.media(reader.readBytes()))
             case (27, .varint): forumId = reader.readInt64()
             case (28, .lengthDelimited): forumName = reader.readString()
             case (45, .varint): createTime = Int(reader.readInt32())
+            case (56, .varint): authorId = reader.readInt64()
             case (124, .varint): agreeNum = Int(reader.readInt32())
             case (79, .lengthDelimited): video = self.video(reader.readBytes())
             default: reader.skip(tag.wire)
@@ -221,40 +289,45 @@ enum PbDecode {
         return ThreadSummary(
             id: id, title: title, replyNum: replyNum, viewNum: viewNum, agreeNum: agreeNum,
             commentNum: commentNum, createTime: createTime, isTop: isTop, isGood: isGood,
-            author: author, abstracts: abstracts, forumId: forumId, forumName: forumName,
-            video: video
+            author: author ?? users[authorId], abstracts: abstracts,
+            forumId: forumId, forumName: forumName, video: video, media: media
         )
     }
 
     // MARK: - Posts
 
-    static func subPost(_ bytes: [UInt8]) -> SubPostModel {
+    static func subPost(_ bytes: [UInt8], users: [Int64: TiebaUser] = [:]) -> SubPostModel {
         var reader = ProtoReader(bytes)
         var id: UInt64 = 0
         var contents: [RichContent] = []
         var time = 0
         var floor = 0
         var author: TiebaUser?
+        var authorId: Int64 = 0
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readUInt64()
             case (2, .lengthDelimited): contents.append(richContent(reader.readBytes()))
             case (3, .varint): time = Int(reader.readUInt32())
+            case (4, .varint): authorId = reader.readInt64()
             case (6, .varint): floor = Int(reader.readUInt32())
             case (7, .lengthDelimited): author = user(reader.readBytes())
             default: reader.skip(tag.wire)
             }
         }
-        return SubPostModel(id: Int64(bitPattern: id), floor: floor, time: time, contents: contents, author: author)
+        return SubPostModel(
+            id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
+            author: author ?? users[authorId]
+        )
     }
 
     /// tieba.SubPost: the few replies shown under one post.
-    static func subPosts(_ bytes: [UInt8]) -> [SubPostModel] {
+    static func subPosts(_ bytes: [UInt8], users: [Int64: TiebaUser] = [:]) -> [SubPostModel] {
         var reader = ProtoReader(bytes)
         var out: [SubPostModel] = []
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
-                out.append(subPost(reader.readBytes()))
+                out.append(subPost(reader.readBytes(), users: users))
             } else {
                 reader.skip(tag.wire)
             }
@@ -262,9 +335,10 @@ enum PbDecode {
         return out
     }
 
-    static func post(_ bytes: [UInt8]) -> PostModel {
+    static func post(_ bytes: [UInt8], users: [Int64: TiebaUser] = [:]) -> PostModel {
         var reader = ProtoReader(bytes)
         var id: UInt64 = 0
+        var authorId: Int64 = 0
         var floor = 0
         var time = 0
         var contents: [RichContent] = []
@@ -280,7 +354,8 @@ enum PbDecode {
             case (4, .varint): time = Int(reader.readUInt32())
             case (5, .lengthDelimited): contents.append(richContent(reader.readBytes()))
             case (13, .varint): subPostNumber = Int(reader.readUInt32())
-            case (15, .lengthDelimited): subs = subPosts(reader.readBytes())
+            case (15, .lengthDelimited): subs = subPosts(reader.readBytes(), users: users)
+            case (19, .varint): authorId = reader.readInt64()
             case (23, .lengthDelimited): author = user(reader.readBytes())
             case (46, .varint): threadId = reader.readInt64()
             case (29, .lengthDelimited): video = self.video(reader.readBytes())
@@ -289,8 +364,8 @@ enum PbDecode {
         }
         return PostModel(
             id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
-            author: author, subPostNumber: subPostNumber, subPosts: subs, threadId: threadId,
-            video: video
+            author: author ?? users[authorId], subPostNumber: subPostNumber, subPosts: subs,
+            threadId: threadId, video: video
         )
     }
 
@@ -305,12 +380,14 @@ enum PbDecode {
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
                 let data = reader.readBytes()
+                // FrsPageResponseData keeps its people in user_list 17.
+                let users = userTable(data, listField: 17)
                 var inner = ProtoReader(data)
                 while let nested = inner.nextTag() {
                     switch (nested.field, nested.wire) {
                     case (2, .lengthDelimited): forum = forumDetail(inner.readBytes())
                     case (4, .lengthDelimited): page = self.page(inner.readBytes())
-                    case (7, .lengthDelimited): threads.append(thread(inner.readBytes()))
+                    case (7, .lengthDelimited): threads.append(thread(inner.readBytes(), users: users))
                     default: inner.skip(nested.wire)
                     }
                 }
@@ -327,10 +404,12 @@ enum PbDecode {
         var threads: [ThreadSummary] = []
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
-                var inner = ProtoReader(reader.readBytes())
+                let data = reader.readBytes()
+                let users = userTable(data, listField: 17)
+                var inner = ProtoReader(data)
                 while let nested = inner.nextTag() {
                     if nested.field == 1, nested.wire == .lengthDelimited {
-                        threads.append(thread(inner.readBytes()))
+                        threads.append(thread(inner.readBytes(), users: users))
                     } else {
                         inner.skip(nested.wire)
                     }
@@ -351,13 +430,17 @@ enum PbDecode {
         var page = PageInfo.first
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
-                var inner = ProtoReader(reader.readBytes())
+                let data = reader.readBytes()
+                // PbPageResponseData sends the people once in user_list 13 and leaves an author_id in
+                // each post, so the table is read before the posts are.
+                let users = userTable(data, listField: 13)
+                var inner = ProtoReader(data)
                 while let nested = inner.nextTag() {
                     switch (nested.field, nested.wire) {
                     case (2, .lengthDelimited): forum = simpleForum(inner.readBytes())
                     case (3, .lengthDelimited): page = self.page(inner.readBytes())
-                    case (6, .lengthDelimited): posts.append(post(inner.readBytes()))
-                    case (8, .lengthDelimited): thread = self.thread(inner.readBytes())
+                    case (6, .lengthDelimited): posts.append(post(inner.readBytes(), users: users))
+                    case (8, .lengthDelimited): thread = self.thread(inner.readBytes(), users: users)
                     default: inner.skip(nested.wire)
                     }
                 }

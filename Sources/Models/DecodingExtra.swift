@@ -156,16 +156,23 @@ extension PbDecode {
         var text = ""
         var src = ""
         var bigSrc = ""
+        var cdnSrc = ""
+        var bigCdnSrc = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): type = Int(reader.readInt32())
             case (2, .lengthDelimited): text = reader.readString()
             case (4, .lengthDelimited): src = reader.readString()
             case (6, .lengthDelimited): bigSrc = reader.readString()
+            case (8, .lengthDelimited): cdnSrc = reader.readString()
+            case (9, .lengthDelimited): bigCdnSrc = reader.readString()
             default: reader.skip(tag.wire)
             }
         }
-        return RichContent(type: type, text: text, link: "", src: src, bigSrc: bigSrc, width: 0, height: 0)
+        return RichContent(
+            type: type, text: text, link: "", src: src, bigSrc: bigSrc,
+            width: 0, height: 0, cdnSrc: cdnSrc, bigCdnSrc: bigCdnSrc
+        )
     }
 
     /// UserPostResponseData: post_list 1, hide_post 2.
