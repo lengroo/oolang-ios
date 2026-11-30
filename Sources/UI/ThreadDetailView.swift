@@ -394,10 +394,7 @@ struct PostCell: View {
                 }
             }
 
-            Text(post.text)
-                .font(.callout)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            EmoticonText(contents: post.contents)
 
             if !showMedia {
                 if post.video != nil || !post.images.isEmpty {
@@ -429,7 +426,8 @@ struct PostCell: View {
                             Text(sub.author?.displayName ?? "匿名")
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(OolongTheme.secondaryText)
-                            Text(sub.text).font(.caption).lineLimit(4)
+                            EmoticonText(contents: sub.contents, font: .caption)
+                                .lineLimit(4)
                         }
                     }
                     if post.subPostNumber > subPosts.count {

@@ -100,7 +100,8 @@ struct FollowedForumsResult {
 
     init(json data: Data) {
         let object = JSONBody.object(data)
-        forums = JSONBody.array(object["forum_list"]).compactMap { item in
+        // The server answers with like_forum, not forum_list, and spells the flag out as a string.
+        forums = JSONBody.array(object["like_forum"]).compactMap { item in
             let id = JSONBody.int64(item["forum_id"])
             let name = JSONBody.string(item["forum_name"])
             guard id != 0 || !name.isEmpty else { return nil }
@@ -112,7 +113,8 @@ struct FollowedForumsResult {
                 postNum: JSONBody.int(item["post_num"])
             )
         }
-        hasMore = JSONBody.bool(object["has_more"])
+        let more = object["like_forum_has_more"]
+        hasMore = JSONBody.bool(more) || JSONBody.string(more) == "true" || JSONBody.string(more) == "1"
     }
 }
 

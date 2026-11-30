@@ -1,0 +1,138 @@
+import SwiftUI
+import UIKit
+
+/// The emoticons a post carries as image_emoticonN. Tieba keeps the pictures at one address, so
+/// each is fetched once, scaled to the size of a line of text, and kept.
+final class EmoticonStore: ObservableObject {
+    static let shared = EmoticonStore()
+
+    private var images: [String: UIImage] = [:]
+    private var failed: Set<String> = []
+    private var loading: Set<String> = []
+
+    private init() {}
+
+    static func url(for id: String) -> URL? {
+        URL(string: "https://static.tieba.baidu.com/tb/editor/images/client/" + id + ".png")
+    }
+
+    /// The picture for an emoticon, or nil while it is still on its way; asking starts the load.
+    func image(_ id: String) -> UIImage? {
+        if let image = images[id] { return image }
+        if failed.contains(id) { return nil }
+        load(id)
+        return nil
+    }
+
+    private func load(_ id: String) {
+        guard !loading.contains(id), let url = Self.url(for: id) else { return }
+
+        if let cached = RemoteImageCache.shared.image(for: url) {
+            images[id] = Self.scaled(cached)
+            return
+        }
+
+        loading.insert(id)
+        Task { [weak self] in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard let decoded = UIImage(data: data) else {
+                    throw URLError(.cannotDecodeContentData)
+                }
+                RemoteImageCache.shared.store(decoded, for: url)
+                await MainActor.run {
+                    self?.images[id] = Self.scaled(decoded)
+                    self?.loading.remove(id)
+                    self?.objectWillChange.send()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.failed.insert(id)
+                    self?.loading.remove(id)
+                }
+            }
+        }
+    }
+
+    /// Scales a picture down to the height of a line of text, so it sits inline instead of
+    /// stretching the row.
+    private static func scaled(_ image: UIImage) -> UIImage {
+        let height: CGFloat = 17
+        guard image.size.height > 0 else { return image }
+        let ratio = height / image.size.height
+        let size = CGSize(width: max(image.size.width * ratio, 1), height: height)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = UIScreen.main.scale
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+}
+
+/// What a post says, with the emoticons drawn inline: text runs as text, image_emoticonN as the
+/// picture it names, and a picture the run holds as [图片].
+struct EmoticonText: View {
+    let contents: [RichContent]
+    var font: Font = .callout
+
+    @ObservedObject private var store = EmoticonStore.shared
+
+    var body: some View {
+        composed
+            .font(font)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var composed: Text {
+        var out = Text("")
+        for content in contents {
+            for segment in Self.segments(of: content) {
+                switch segment {
+                case .text(let text):
+                    out = out + Text(text)
+                case .emoticon(let id):
+                    if let image = store.image(id) {
+                        out = out + Text(Image(uiImage: image)).baselineOffset(-2)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    enum Segment: Equatable {
+        case text(String)
+        case emoticon(String)
+    }
+
+    /// Splits one run into text and the emoticons it names.
+    static func segments(of content: RichContent) -> [Segment] {
+        if content.isImage { return [.text("[图片]")] }
+
+        let raw = content.text
+        guard raw.contains("image_emoticon") else { return [.text(raw)] }
+
+        var out: [Segment] = []
+        var rest = Substring(raw)
+        let mark = "image_emoticon"
+
+        while let range = rest.range(of: mark) {
+            let head = rest[rest.startIndex..<range.lowerBound]
+            if !head.isEmpty { out.append(.text(String(head))) }
+
+            var tail = rest[range.lowerBound...].dropFirst(mark.count)
+            var digits = ""
+            while let character = tail.first, character.isNumber {
+                digits.append(character)
+                tail = tail.dropFirst()
+            }
+            out.append(digits.isEmpty ? .text(mark) : .emoticon(mark + digits))
+            rest = tail
+        }
+
+        if !rest.isEmpty { out.append(.text(String(rest))) }
+        return out.isEmpty ? [.text(raw)] : out
+    }
+}
