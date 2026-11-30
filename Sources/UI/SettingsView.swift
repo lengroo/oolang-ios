@@ -21,6 +21,7 @@ struct SettingsView: View {
                 Toggle("楼中楼默认折叠", isOn: $settings.subPostsCollapsed)
                 Toggle("打开时刷新信息流", isOn: $settings.feedAutoRefresh)
                 Toggle("首页显示最近逛过", isOn: $settings.homePageShowHistoryForum)
+                Toggle("记录帖子浏览历史", isOn: $settings.recordThreadHistory)
             } header: {
                 Text("浏览")
             } footer: {

@@ -16,6 +16,7 @@ struct UserProfileView: View {
     @State private var isFollowing = false
     @State private var isBlocked = false
     @State private var blocking = false
+    @State private var likedForums: [ForumSummary] = []
 
     init(uid: Int64) {
         self.uid = uid
@@ -61,6 +62,31 @@ struct UserProfileView: View {
                             Label(isBlocked ? "解除屏蔽" : "屏蔽这个人", systemImage: isBlocked ? "hand.raised.slash" : "hand.raised")
                         }
                         .disabled(blocking)
+                    }
+                }
+
+                if !likedForums.isEmpty {
+                    Section("关注的吧") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 16) {
+                                ForEach(likedForums) { forum in
+                                    NavigationLink {
+                                        ForumThreadListView(forumName: forum.name)
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            AvatarView(url: forum.avatarURL, name: forum.name, size: 44)
+                                            Text(forum.name)
+                                                .font(.caption2)
+                                                .lineLimit(1)
+                                                .frame(width: 56)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
                     }
                 }
             }
@@ -149,6 +175,7 @@ struct UserProfileView: View {
         do {
             profile = try await ProtobufAPI.shared.userProfile(uid: uid)
             isFollowing = profile?.isFriend ?? false
+            likedForums = (try? await ProtobufAPI.shared.likedForums(uid: uid, page: 1)) ?? []
             await loadBlockState()
             errorMessage = nil
         } catch {

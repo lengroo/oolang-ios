@@ -14,6 +14,7 @@ struct MessageView: View {
     @State private var feeds: [FeedResult.Item] = []
     @State private var agrees: [AgreeMeItem] = []
     @State private var page = 0
+    @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -100,7 +101,7 @@ struct MessageView: View {
                 }
             }
 
-            if !isLoading && !(feeds.isEmpty && agrees.isEmpty) {
+            if hasMore && !isLoading && !(feeds.isEmpty && agrees.isEmpty) {
                 Button("加载更多") { Task { await loadMore() } }
                     .frame(maxWidth: .infinity)
             }
@@ -116,13 +117,14 @@ struct MessageView: View {
     private func reload() async {
         guard !isLoading else { return }
         page = 0
+        hasMore = true
         feeds = []
         agrees = []
         await loadMore()
     }
 
     private func loadMore() async {
-        guard !isLoading else { return }
+        guard !isLoading, hasMore else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -131,16 +133,25 @@ struct MessageView: View {
             switch selected {
             case .replyMe:
                 let result = try await FormAPI.shared.replyMe(page: next)
-                feeds.append(contentsOf: result.items)
+                let fresh = result.items.filter { item in !feeds.contains { $0.id == item.id } }
+                feeds.append(contentsOf: fresh)
+                hasMore = result.hasMore && !fresh.isEmpty
                 page = next
             case .atMe:
                 let result = try await FormAPI.shared.atMe(page: next)
-                feeds.append(contentsOf: result.items)
+                let fresh = result.items.filter { item in !feeds.contains { $0.id == item.id } }
+                feeds.append(contentsOf: fresh)
+                hasMore = result.hasMore && !fresh.isEmpty
                 page = next
             case .agreeMe:
-                let last = agrees.last?.thread?.id ?? 0
+                // The cursor is a thread id, but an item can arrive without a thread (a deleted
+                // one, for instance). Falling back to 0 would re-fetch from the start and duplicate
+                // the list, so take the last item that actually has one, and drop any overlap.
+                let last = agrees.reversed().compactMap { $0.thread?.id }.first ?? 0
                 let result = try await ProtobufAPI.shared.agreeMe(after: last)
-                agrees.append(contentsOf: result.items)
+                let fresh = result.items.filter { item in !agrees.contains { $0.id == item.id } }
+                agrees.append(contentsOf: fresh)
+                hasMore = result.hasMore && !fresh.isEmpty
                 page = next
             }
         } catch {

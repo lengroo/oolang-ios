@@ -22,6 +22,7 @@ struct SearchView: View {
     @State private var hasMore = false
     @State private var isLoading = false
     @State private var history: [String] = []
+    @State private var suggestionTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -122,7 +123,14 @@ struct SearchView: View {
                 }
             }
             .onChange(of: keyword) { value in
-                Task { await loadSuggestions(value) }
+                // One request per pause in typing, not one per keystroke; the older
+                // request is dropped so its late answer can't overwrite the newer one.
+                suggestionTask?.cancel()
+                suggestionTask = Task {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard !Task.isCancelled else { return }
+                    await loadSuggestions(value)
+                }
             }
         }
     }
@@ -274,9 +282,14 @@ struct SearchView: View {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 1 else { suggestions = []; return }
         do {
-            suggestions = Array(try await ProtobufAPI.shared.searchSuggestions(keyword: trimmed).prefix(8))
+            let words = try await ProtobufAPI.shared.searchSuggestions(keyword: trimmed)
+            // The user may have typed more while this was in flight; only the
+            // answer for what is on screen now gets shown.
+            guard keyword.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+            suggestions = Array(words.prefix(8))
             errorMessage = nil
         } catch {
+            guard keyword.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             errorMessage = error.localizedDescription
         }
     }

@@ -15,6 +15,11 @@ struct ForumThreadListView: View {
     @State private var showViewer = false
     @State private var following = false
     @State private var followBusy = false
+    @State private var tabs: [ForumTab] = []
+    @State private var selectedTab: ForumTab?
+    @State private var showRule = false
+    @State private var ruleText: String?
+    @State private var ruleError: String?
 
     init(forumName: String) {
         self.forumName = forumName
@@ -31,6 +36,21 @@ struct ForumThreadListView: View {
                         onToggleFollow: { Task { await toggleFollow() } }
                     )
                         .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                }
+            }
+
+            if !tabs.isEmpty {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            tabButton(nil, label: "全部")
+                            ForEach(tabs) { tab in
+                                tabButton(tab, label: tab.tabName)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
                 }
             }
 
@@ -90,6 +110,14 @@ struct ForumThreadListView: View {
                         Text("按发帖时间").tag(1)
                         Text("按热度").tag(2)
                     }
+                    .disabled(selectedTab != nil)
+                    Divider()
+                    Button {
+                        Task { await loadRule() }
+                    } label: {
+                        Label("查看吧规", systemImage: "doc.text")
+                    }
+                    .disabled(forum == nil)
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
                 }
@@ -107,9 +135,59 @@ struct ForumThreadListView: View {
         .fullScreenCover(isPresented: $showViewer) {
             PhotoViewer(images: viewerImages)
         }
+        .sheet(isPresented: $showRule) {
+            NavigationStack {
+                ScrollView {
+                    if let ruleText {
+                        Text(ruleText)
+                            .font(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    } else if let ruleError {
+                        Text(ruleError)
+                            .font(.footnote)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                            .padding()
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                    }
+                }
+                .navigationTitle("\(forumName)吧规")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showRule = false }
+                    }
+                }
+            }
+        }
         .onChange(of: sortType) { _ in
             Task { await reload() }
         }
+    }
+
+    /// One of the forum's own tabs, or 全部 for the plain list.
+    private func tabButton(_ tab: ForumTab?, label: String) -> some View {
+        let active = selectedTab?.tabId == tab?.tabId
+        return Button {
+            selectTab(tab)
+        } label: {
+            Text(label)
+                .font(.footnote.weight(active ? .semibold : .regular))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(active ? OolongTheme.accent : OolongTheme.card, in: Capsule())
+                .foregroundStyle(active ? .white : OolongTheme.secondaryText)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func selectTab(_ tab: ForumTab?) {
+        guard tab?.tabId != selectedTab?.tabId else { return }
+        selectedTab = tab
+        Task { await reload() }
     }
 
     /// Follows or unfollows the forum this list shows, then keeps the header in step.
@@ -130,6 +208,19 @@ struct ForumThreadListView: View {
         }
     }
 
+    /// The forum's rules, from c/f/forum/forumRuleDetail.
+    private func loadRule() async {
+        guard let id = forum?.id, id != 0 else { return }
+        showRule = true
+        ruleText = nil
+        ruleError = nil
+        do {
+            ruleText = try await ProtobufAPI.shared.forumRule(forumId: id)
+        } catch {
+            ruleError = error.localizedDescription
+        }
+    }
+
     private func reload() async {
         guard !isLoading else { return }
         page = 0
@@ -145,17 +236,31 @@ struct ForumThreadListView: View {
         defer { isLoading = false }
         do {
             let next = page + 1
-            let result = try await OolongAPI.shared.forumPage(
-                forumName: forumName,
-                page: next,
-                sortType: sortType,
-                loadType: next == 1 ? 1 : 3,
-                refresh: refresh && next == 1
-            )
+            let result: ForumPage
+            if let tab = selectedTab, let forum {
+                result = try await ProtobufAPI.shared.generalTabList(
+                    forumId: forum.id,
+                    forumName: forumName,
+                    tabId: tab.tabId,
+                    tabName: tab.tabName,
+                    tabType: tab.tabType,
+                    page: next,
+                    shownThreads: threads.count
+                )
+            } else {
+                result = try await OolongAPI.shared.forumPage(
+                    forumName: forumName,
+                    page: next,
+                    sortType: sortType,
+                    loadType: next == 1 ? 1 : 3,
+                    refresh: refresh && next == 1
+                )
+            }
             if let detail = result.forum, detail.id != 0 {
                 forum = detail
                 following = detail.isLike
             }
+            if !result.tabs.isEmpty { tabs = result.tabs }
             let fresh = result.threads.filter { thread in
                 !threads.contains { $0.id == thread.id }
             }

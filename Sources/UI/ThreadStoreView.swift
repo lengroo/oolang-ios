@@ -4,6 +4,7 @@ import SwiftUI
 struct ThreadStoreView: View {
     @State private var threads: [ThreadSummary] = []
     @State private var page = 0
+    @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -32,7 +33,7 @@ struct ThreadStoreView: View {
                     if thread.id == threads.last?.id { await loadMore() }
                 }
             }
-            if !threads.isEmpty && !isLoading {
+            if hasMore && !threads.isEmpty && !isLoading {
                 Button("加载更多") { Task { await loadMore() } }
                     .frame(maxWidth: .infinity)
             }
@@ -46,12 +47,13 @@ struct ThreadStoreView: View {
     private func reload() async {
         guard !isLoading else { return }
         page = 0
+        hasMore = true
         threads = []
         await loadMore()
     }
 
     private func loadMore() async {
-        guard !isLoading else { return }
+        guard !isLoading, hasMore else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -59,6 +61,8 @@ struct ThreadStoreView: View {
             let result = try await FormAPI.shared.threadStore(page: next)
             let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
             threads.append(contentsOf: fresh)
+            // The store page carries no has-more flag: an empty page is the end.
+            hasMore = !fresh.isEmpty
             page = next
         } catch {
             errorMessage = error.localizedDescription

@@ -107,6 +107,12 @@ struct ThreadSummary: Identifiable, Hashable {
     var video: TiebaVideo? = nil
     /// The pictures the thread carries, from ThreadInfo.media 22 — the list previews these.
     var media: [RichContent] = []
+    /// The thread's vote, from ThreadInfo.poll_info 74; nil when the thread has none.
+    /// Decoded only for now — no view shows it yet.
+    var poll: Poll? = nil
+    /// The reasons the recommendation itself offers for not wanting this thread,
+    /// from ThreadPersonalized.dislikeResource; empty when it carries none.
+    var dislikeOptions: [DislikeOption] = []
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
     /// The thread's preview text: the abstracts' text and pictures, in order.
@@ -119,6 +125,36 @@ struct ThreadSummary: Identifiable, Hashable {
         let fromText = abstracts.filter { $0.isImage }
         return fromText.isEmpty ? media : fromText
     }
+}
+
+/// A vote on a thread, from tieba.PollInfo (ThreadInfo.poll_info 74): the title 12,
+/// whether several choices can be picked 2, the vote total 11, whether this account
+/// already voted 5 and what it picked 6, the deadline 8, the choices 9, the state 10.
+struct Poll: Hashable {
+    let title: String
+    let isMulti: Bool
+    let totalVotes: Int64
+    let isPolled: Bool
+    let polledValue: String
+    let endTime: Int
+    let options: [PollOption]
+    let status: Int
+}
+
+/// One choice in a vote, from tieba.PollOption: id 1, vote count 2, text 3, image 4.
+struct PollOption: Identifiable, Hashable {
+    let id: Int
+    let votes: Int64
+    let text: String
+    let image: String
+}
+
+/// One reason the recommendation offers for not wanting a thread, from DislikeReason:
+/// the text 1, the id 2, the extra payload 3.
+struct DislikeOption: Hashable {
+    let id: Int
+    let reason: String
+    let extra: String
 }
 
 /// One reply in a thread, from tieba.Post.
@@ -171,6 +207,18 @@ struct ForumPage {
     let forum: ForumDetail?
     let threads: [ThreadSummary]
     let page: PageInfo
+    /// The tabs the forum's moderators set up, from nav_tab_info.
+    var tabs: [ForumTab] = []
+}
+
+/// One of the tabs a forum's moderators set up, from FrsTabInfo: only the general tabs
+/// (isGeneralTab 1, tabType 15) are shown.
+struct ForumTab: Identifiable, Hashable {
+    let tabId: Int
+    let tabName: String
+    let tabType: Int
+
+    var id: Int { tabId }
 }
 
 

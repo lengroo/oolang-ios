@@ -36,6 +36,7 @@ struct ThreadDetailView: View {
     @State private var showJump = false
     @State private var jumpText = ""
     @State private var following = false
+    @State private var reportURL: URL?
 
     init(thread: ThreadSummary, forumName: String) {
         self.thread = thread
@@ -50,6 +51,16 @@ struct ThreadDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header
+
+                if let poll = current.poll {
+                    PollView(
+                        poll: poll,
+                        threadId: current.id,
+                        forumId: forumId,
+                        onNeedLogin: { showLogin = true },
+                        onVoted: { await reload() }
+                    )
+                }
 
                 if let errorMessage {
                     ErrorBanner(message: errorMessage) { Task { await reload() } }
@@ -79,8 +90,12 @@ struct ThreadDetailView: View {
                         onAgree: { Task { await agree(post) } },
                         onDelete: { confirmDelete = post },
                         onOpenImage: { index in
-                            viewerImages = post.images
-                            viewerIndex = index
+                            // The viewer pages through every picture the thread has
+                            // loaded so far, not just this post's, as the thread's
+                            // own picture page does.
+                            let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
+                            viewerImages = posts.flatMap { $0.images }
+                            viewerIndex = before + index
                             showViewer = true
                         },
                         onOpenVideo: { video in
@@ -227,6 +242,20 @@ struct ThreadDetailView: View {
         .sheet(isPresented: $showLogin) {
             WebLoginView().environmentObject(account)
         }
+        .sheet(isPresented: Binding(get: { reportURL != nil }, set: { if !$0 { reportURL = nil } })) {
+            if let reportURL {
+                NavigationStack {
+                    TiebaWebView(url: reportURL)
+                        .navigationTitle("举报")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { self.reportURL = nil }
+                            }
+                        }
+                }
+            }
+        }
         .fullScreenCover(isPresented: $showViewer) {
             PhotoViewer(images: viewerImages, startIndex: viewerIndex)
         }
@@ -317,6 +346,7 @@ struct ThreadDetailView: View {
                 agreedPosts.insert(post.id)
             }
             page = next
+            if next == 1 { ThreadHistory.record(thread: current, forumName: forumName) }
             hasMore = result.page.hasMore && !fresh.isEmpty
         } catch {
             errorMessage = error.localizedDescription
@@ -415,10 +445,16 @@ struct ThreadDetailView: View {
         }
     }
 
+    /// Opens the report page for the thread's first post, the way the Android app does:
+    /// checkjubao hands back the page's address, and the page itself takes the report.
     private func report() async {
         do {
-            let check = try await FormAPI.shared.checkReport(postId: posts.first?.id ?? 0)
-            showToast(check.canReport ? "已提交举报入口" : "这个帖子不能举报")
+            let check = try await FormAPI.shared.reportUrl(postId: posts.first?.id ?? 0)
+            if let raw = check.url, let url = URL(string: raw) {
+                reportURL = url
+            } else {
+                showToast(check.canReport ? "服务器没有给出举报页面" : "这个帖子不能举报")
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

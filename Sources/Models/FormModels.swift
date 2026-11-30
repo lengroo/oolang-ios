@@ -160,6 +160,202 @@ struct ThreadStoreResult {
     }
 }
 
+/// c/u/user/getDislikeList
+struct DislikedForumsResult {
+    let forums: [DislikedForum]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        forums = JSONBody.array(object["forum_list"]).compactMap { item in
+            let id = JSONBody.int64(item["forum_id"])
+            guard id != 0 else { return nil }
+            return DislikedForum(
+                id: id,
+                name: JSONBody.string(item["forum_name"]),
+                avatar: JSONBody.string(item["avatar"]),
+                slogan: JSONBody.string(item["slogan"])
+            )
+        }
+        hasMore = JSONBody.string(object["has_more"]) == "1"
+    }
+}
+
+/// One forum the account keeps out of its recommendations.
+struct DislikedForum: Identifiable, Hashable {
+    let id: Int64
+    let name: String
+    let avatar: String
+    let slogan: String
+}
+
+/// c/u/user/userBlackPage
+struct BlackListResult {
+    let users: [BlackedUser]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        users = JSONBody.array(object["user_perm_list"]).compactMap { item in
+            let id = JSONBody.int64(item["uid"])
+            guard id != 0 else { return nil }
+            let shown = JSONBody.string(item["name_show"])
+            return BlackedUser(
+                id: id,
+                name: shown.isEmpty ? JSONBody.string(item["user_name"]) : shown,
+                portrait: JSONBody.string(item["portrait"]).components(separatedBy: "?").first ?? ""
+            )
+        }
+        hasMore = JSONBody.string(object["is_has_more"]) == "1"
+    }
+}
+
+/// One user the account barred.
+struct BlackedUser: Identifiable, Hashable {
+    let id: Int64
+    let name: String
+    let portrait: String
+}
+
+/// A thread as the web pages get it (WebThread), in the same fields as the client's own lists.
+func webThreadSummary(of item: [String: Any]) -> ThreadSummary? {
+    let id = JSONBody.int64(item["id"]) != 0 ? JSONBody.int64(item["id"]) : JSONBody.int64(item["tid"])
+    guard id != 0 else { return nil }
+    let authorItem = item["author"] as? [String: Any]
+    let author: TiebaUser? = authorItem.map {
+        TiebaUser(
+            id: JSONBody.int64($0["id"]),
+            name: JSONBody.string($0["name"]),
+            nameShow: JSONBody.string($0["name_show"]),
+            portrait: JSONBody.string($0["portrait"]),
+            level: 0
+        )
+    }
+    let abstracts = JSONBody.array(item["rich_abstract"]).map { content in
+        RichContent(
+            type: JSONBody.int(content["type"]),
+            text: JSONBody.string(content["text"]),
+            link: JSONBody.string(content["link"]),
+            src: JSONBody.string(content["src"]),
+            bigSrc: "",
+            width: 0,
+            height: 0,
+            cdnSrc: JSONBody.string(content["cdn_src"]),
+            bigCdnSrc: JSONBody.string(content["big_cdn_src"]),
+            originSrc: JSONBody.string(content["origin_src"])
+        )
+    }
+    return ThreadSummary(
+        id: id,
+        title: JSONBody.string(item["title"]),
+        replyNum: JSONBody.int(item["reply_num"]),
+        viewNum: 0,
+        agreeNum: JSONBody.int(item["agree_num"]),
+        commentNum: 0,
+        createTime: JSONBody.int(item["create_time"]),
+        isTop: JSONBody.int(item["is_top"]) != 0,
+        isGood: JSONBody.int(item["is_good"]) != 0,
+        author: author,
+        abstracts: abstracts,
+        forumId: JSONBody.int64(item["fid"]),
+        forumName: JSONBody.string(item["fname"])
+    )
+}
+
+/// c/f/hottopic/topicDetail
+struct TopicDetailResult {
+    let topic: HotTopic?
+    let threads: [ThreadSummary]
+    let forums: [ForumSummary]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        if let info = object["topic_info"] as? [String: Any] {
+            topic = HotTopic(
+                id: JSONBody.int64(info["topic_id"]),
+                name: JSONBody.string(info["topic_name"]),
+                discussCount: JSONBody.int(info["discuss_num"]),
+                description: JSONBody.string(info["topic_desc"]),
+                picture: JSONBody.string(info["topic_pic"])
+            )
+        } else {
+            topic = nil
+        }
+        var threads: [ThreadSummary] = []
+        var forums: [ForumSummary] = []
+        for area in JSONBody.array(object["area_card_list"]) {
+            for card in JSONBody.array(area["card_data"]) {
+                guard let data = card["data"] as? [String: Any] else { continue }
+                if let thread = data["thread_info"] as? [String: Any],
+                   let summary = webThreadSummary(of: thread) {
+                    threads.append(summary)
+                }
+                for forum in JSONBody.array(data["forum_list"]) {
+                    let id = JSONBody.int64(forum["id"])
+                    guard id != 0, !forums.contains(where: { $0.id == id }) else { continue }
+                    forums.append(ForumSummary(
+                        id: id,
+                        name: JSONBody.string(forum["name"]),
+                        avatar: JSONBody.string(forum["avatar"]),
+                        memberNum: JSONBody.int(forum["member_num"]),
+                        postNum: 0
+                    ))
+                }
+            }
+        }
+        self.threads = threads
+        self.forums = forums
+        hasMore = JSONBody.int(object["has_more"]) != 0
+    }
+}
+
+/// c/u/feed/userAgree: the threads, or the threads liked replies were made in.
+struct LikedResult {
+    let threads: [ThreadSummary]
+    let replies: [LikedReply]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let payload = object["data"] as? [String: Any] ?? [:]
+        var threads: [ThreadSummary] = []
+        var replies: [LikedReply] = []
+        for item in JSONBody.array(payload["thread_list"]) {
+            guard let summary = webThreadSummary(of: item) else { continue }
+            threads.append(summary)
+            if let post = item["top_agree_post"] as? [String: Any] {
+                let authorItem = post["author"] as? [String: Any]
+                let nameShow = authorItem.map { JSONBody.string($0["name_show"]) } ?? ""
+                replies.append(LikedReply(
+                    id: JSONBody.int64(post["id"]),
+                    thread: summary,
+                    time: JSONBody.int(post["time"]),
+                    content: JSONBody.array(post["content"]).map { JSONBody.string($0["text"]) }.joined(),
+                    authorName: nameShow.isEmpty ? JSONBody.string(authorItem?["name"] ?? "") : nameShow,
+                    authorPortrait: JSONBody.string(authorItem?["portrait"] ?? "")
+                ))
+            }
+        }
+        self.threads = threads
+        self.replies = replies
+        hasMore = JSONBody.int(payload["has_more"]) != 0
+    }
+}
+
+/// One reply the user liked, under the thread it was made in.
+struct LikedReply: Identifiable, Hashable {
+    let id: Int64
+    let thread: ThreadSummary
+    let time: Int
+    let content: String
+    let authorName: String
+    let authorPortrait: String
+
+    var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(time)) }
+}
+
+
 /// c/u/user/getUserBlackInfo
 struct BlackInfo {
     let follow: Bool
@@ -184,6 +380,8 @@ struct ReportCheckResult {
 
     let reasons: [Reason]
     let canReport: Bool
+    /// The page that takes the report, when the server offers one.
+    let url: String?
 
     init(json data: Data) {
         let object = JSONBody.object(data)
@@ -191,7 +389,11 @@ struct ReportCheckResult {
         reasons = JSONBody.array(info["jubao_reason"] ?? info["reason_list"]).map {
             Reason(id: JSONBody.int($0["id"]), text: JSONBody.string($0["text"]))
         }
-        canReport = object["error_code"] == nil || JSONBody.int(object["error_code"]) == 0
+        // This endpoint reports errors as errno, not error_code.
+        canReport = JSONBody.int(object["errno"]) == 0
+            && (object["error_code"] == nil || JSONBody.int(object["error_code"]) == 0)
+        let rawURL = JSONBody.string((object["data"] as? [String: Any])?["url"])
+        url = rawURL.isEmpty ? nil : rawURL
     }
 }
 

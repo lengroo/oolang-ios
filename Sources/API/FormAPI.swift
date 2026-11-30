@@ -147,6 +147,137 @@ final class FormAPI {
         return AgreeResult(json: data)
     }
 
+    // MARK: - 推荐不感兴趣 c/c/excellent/submitDislike
+
+    /// Tells the server the user doesn't want threads like this one, for the given reasons.
+    /// The reasons are the ids the recommendation itself carries (1 不感兴趣, 2 看过了,
+    /// 7 屏蔽吧); clickTime is when the user opened the menu, in Unix milliseconds.
+    /// Sent without sig, the way the Android app sends it.
+    func submitDislike(threadId: Int64, forumId: Int64, reasonIds: [Int], extras: [String], clickTime: Int64) async throws {
+        let entry: [String: Any] = [
+            "tid": String(threadId),
+            "dislike_ids": reasonIds.map(String.init).joined(separator: ","),
+            "fid": String(forumId),
+            "click_time": clickTime,
+            "extra": extras.joined(separator: ","),
+        ]
+        let json = try JSONSerialization.data(withJSONObject: [entry])
+        guard let dislike = String(data: json, encoding: .utf8) else { return }
+        _ = try await client.postForm(.form, path: "c/c/excellent/submitDislike", params: [
+            ("dislike", dislike),
+            ("dislike_from", "homepage"),
+        ])
+    }
+
+    // MARK: - 屏蔽的吧 c/u/user/getDislikeList, c/c/excellent/submitCancelDislike
+
+    /// The headers the in-app page that lists blocked forums sends.
+    private static let dislikePageHeaders: [(String, String)] = [
+        ("Accept", "application/json, text/plain, */*"),
+        ("X-Requested-With", "XMLHttpRequest"),
+        ("Referer", "https://tieba.baidu.com/mo/q/hybrid-main-service/forumBlock/hybrid?nonavigationbar=1&customfullscreen=1&nohead=1&skin=default"),
+    ]
+
+    /// A page of the forums the account keeps out of its recommendations.
+    func dislikedForums(page: Int) async throws -> DislikedForumsResult {
+        let session = try requireSession()
+        let query = signedWebQuery([
+            ("user_id", session.uid),
+            ("pn", String(page)),
+            ("rn", "20"),
+            ("client_type", "8"),
+        ])
+        let data = try await client.get(.web, path: "c/u/user/getDislikeList", query: query, extraHeaders: Self.dislikePageHeaders)
+        try TiebaErrorReader.checkJson(data)
+        return DislikedForumsResult(json: data)
+    }
+
+    /// Lets the forum back into the account's recommendations.
+    func cancelDislike(forumId: Int64) async throws {
+        let session = try requireSession()
+        let query = signedWebQuery([
+            ("forum_id", String(forumId)),
+            ("user_id", session.uid),
+            ("client_type", "8"),
+        ])
+        let data = try await client.get(.web, path: "c/c/excellent/submitCancelDislike", query: query, extraHeaders: Self.dislikePageHeaders)
+        try TiebaErrorReader.checkJson(data)
+    }
+
+    // MARK: - 赞过的 c/u/feed/userAgree
+
+    /// The headers the page that lists what the user liked sends.
+    private static let likesPageHeaders: [(String, String)] = [
+        ("Accept", "application/json, text/plain, */*"),
+        ("X-Requested-With", "XMLHttpRequest"),
+        ("Subapp-Type", "hybrid"),
+        ("Referer", "https://tieba.baidu.com/mo/q/hybrid-main-usercenter/myLike/hybrid?nonavigationbar=1&customfullscreen=1"),
+    ]
+
+    /// A page of what the user liked, the latest first: the threads, or with replies
+    /// the replies, each under its thread.
+    func likes(replies: Bool, page: Int) async throws -> LikedResult {
+        _ = try requireSession()
+        let business: [(String, String)] = [
+            ("tab_id", replies ? "2" : "1"),
+            ("pn", String(page)),
+            ("rn", "20"),
+            ("subapp_type", "hybrid"),
+        ]
+        let data = try await client.postForm(.web, path: "c/u/feed/userAgree", params: business, includeTbs: true, extraHeaders: Self.likesPageHeaders)
+        try TiebaErrorReader.checkJson(data)
+        return LikedResult(json: data)
+    }
+
+    // MARK: - 拉黑的用户 c/u/user/userBlackPage
+
+    /// The headers the in-app page that lists barred users sends.
+    private static let blackListPageHeaders: [(String, String)] = [
+        ("Accept", "application/json, text/plain, */*"),
+        ("X-Requested-With", "XMLHttpRequest"),
+        ("Referer", "https://tieba.baidu.com/mo/q/hybrid-main-service/blackList/hybrid?nonavigationbar=1&customfullscreen=1"),
+    ]
+
+    /// A page of the users the account barred.
+    func blackList(page: Int) async throws -> BlackListResult {
+        _ = try requireSession()
+        let query = signedWebQuery([
+            ("pn", String(page)),
+            ("rn", "30"),
+        ])
+        let data = try await client.get(.web, path: "c/u/user/userBlackPage", query: query, extraHeaders: Self.blackListPageHeaders)
+        try TiebaErrorReader.checkJson(data)
+        return BlackListResult(json: data)
+    }
+
+    // MARK: - 热门话题 c/f/hottopic/topicDetail
+
+    /// The headers the hot lists and topic pages send.
+    private static let hotListPageHeaders: [(String, String)] = [
+        ("Accept", "application/json, text/plain, */*"),
+        ("X-Requested-With", "XMLHttpRequest"),
+        ("Referer", "https://tieba.baidu.com/mo/q/hybrid-usergrow-base/informativeTab"),
+    ]
+
+    /// A page of a hot topic, by id, or by name when the id isn't known.
+    func topicDetail(topicId: Int64, name: String, page: Int, lastThreadId: Int64) async throws -> TopicDetailResult {
+        let query: [(String, String)] = [
+            ("topic_id", String(topicId)),
+            ("topic_name", name),
+            ("is_new", "1"),
+            ("is_share", "1"),
+            ("pn", String(page)),
+            ("rn", "10"),
+            ("offset", String((page - 1) * 10)),
+            ("last_id", String(lastThreadId)),
+            ("_client_type", "2"),
+            ("_client_version", TiebaProfile.web.version),
+        ]
+        let data = try await client.get(.web, path: "c/f/hottopic/topicDetail", query: query, extraHeaders: Self.hotListPageHeaders)
+        try TiebaErrorReader.checkJson(data)
+        return TopicDetailResult(json: data)
+    }
+
     // MARK: - 收藏 c/c/post/addstore, c/c/post/rmstore, c/f/post/threadstore
 
     /// Adds the thread to the store, marked read up to postId.
@@ -256,9 +387,13 @@ final class FormAPI {
         _ = try await client.postForm(.form, path: "c/c/bawu/delthread", params: business, includeTbs: tbs == nil)
     }
 
-    /// Asks whether the post may be reported, and with which reasons.
-    func checkReport(postId: Int64) async throws -> ReportCheckResult {
-        let data = try await client.postForm(.form, path: "c/f/ueg/checkjubao", params: [("post_id", String(postId))])
+    /// The address of the page for reporting the post, from c/f/ueg/checkjubao.
+    /// Upstream sends category and pid, not post_id, and reads the page out of data.url.
+    func reportUrl(postId: Int64) async throws -> ReportCheckResult {
+        let data = try await client.postForm(.form, path: "c/f/ueg/checkjubao", params: [
+            ("category", "1"),
+            ("pid", String(postId)),
+        ])
         return ReportCheckResult(json: data)
     }
 

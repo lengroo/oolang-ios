@@ -5,6 +5,7 @@ struct FollowedForumsView: View {
     @EnvironmentObject private var account: AccountModel
     @State private var forums: [ForumSummary] = []
     @State private var page = 0
+    @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var signing = false
@@ -80,12 +81,13 @@ struct FollowedForumsView: View {
     private func reload() async {
         guard !isLoading else { return }
         page = 0
+        hasMore = true
         forums = []
         await loadMore()
     }
 
     private func loadMore() async {
-        guard !isLoading else { return }
+        guard !isLoading, hasMore else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -93,6 +95,7 @@ struct FollowedForumsView: View {
             let result = try await FormAPI.shared.followedForums(page: next)
             let fresh = result.forums.filter { forum in !forums.contains { $0.id == forum.id } }
             forums.append(contentsOf: fresh)
+            hasMore = result.hasMore && !fresh.isEmpty
             page = next
         } catch {
             errorMessage = error.localizedDescription

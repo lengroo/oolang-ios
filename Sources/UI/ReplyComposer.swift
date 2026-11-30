@@ -14,7 +14,6 @@ struct ReplyComposer: View {
     @State private var content = ""
     @State private var isSending = false
     @State private var errorMessage: String?
-    @State private var didPost = false
     @State private var showEmoticons = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var uploading = false
@@ -60,10 +59,6 @@ struct ReplyComposer: View {
                         Label("上传 \(picked.count) 张图片", systemImage: "arrow.up.circle")
                     }
                     .padding(.horizontal)
-                }
-
-                if didPost {
-                    Text("已发送").font(.footnote).foregroundStyle(OolongTheme.accent).padding(.horizontal)
                 }
 
                 Spacer()
@@ -143,7 +138,6 @@ struct ReplyComposer: View {
                 replyToUserId: replyTo?.author?.id,
                 posterName: account.user?.displayName ?? ""
             )
-            didPost = true
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

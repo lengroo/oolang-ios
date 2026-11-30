@@ -52,6 +52,11 @@ final class SettingsStore: ObservableObject {
         set { set(newValue, Keys.homePageShowHistoryForum) }
     }
 
+    var recordThreadHistory: Bool {
+        get { flag(Keys.recordThreadHistory, true) }
+        set { set(newValue, Keys.recordThreadHistory) }
+    }
+
     var defaultSortType: Int {
         get { defaults.object(forKey: Keys.defaultSortType) as? Int ?? 0 }
         set { set(newValue, Keys.defaultSortType) }
@@ -110,6 +115,7 @@ final class SettingsStore: ObservableObject {
         static let videoAutoPip = "videoAutoPip"
         static let feedAutoRefresh = "feedAutoRefresh"
         static let homePageShowHistoryForum = "homePageShowHistoryForum"
+        static let recordThreadHistory = "recordThreadHistory"
         static let autoSign = "auto_sign"
         static let autoSignTime = "auto_sign_time"
         static let reduceMotion = "reduceMotion"

@@ -37,9 +37,11 @@ final class RemoteImageLoader: ObservableObject {
     private var task: Task<Void, Never>?
     private var current: URL?
 
-    func load(_ url: URL?) {
+    /// Loads the picture at url, unless it is already the one loading. A failed load can be
+    /// asked for again with force, which is how a tap on the failed mark retries.
+    func load(_ url: URL?, force: Bool = false) {
         guard let url else { return }
-        if current == url { return }
+        if current == url && !force { return }
         current = url
         task?.cancel()
 
@@ -111,6 +113,7 @@ struct PhotoImage: View {
                             .font(.title3)
                             .foregroundStyle(OolongTheme.secondaryText)
                     )
+                    .onTapGesture { loader.load(url, force: true) }
             } else if waitsForTap {
                 Color(uiColor: .tertiarySystemFill)
                     .overlay(

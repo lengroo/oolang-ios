@@ -415,6 +415,7 @@ extension PbDecode {
         var reader = ProtoReader(bytes)
         var threads: [ThreadSummary] = []
         var page = PageInfo.first
+        var options: [Int64: [DislikeOption]] = [:]
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
                 var inner = ProtoReader(reader.readBytes())
@@ -422,12 +423,45 @@ extension PbDecode {
                     switch (nested.field, nested.wire) {
                     case (2, .lengthDelimited): threads.append(thread(inner.readBytes()))
                     case (3, .lengthDelimited): page = self.page(inner.readBytes())
+                    case (7, .lengthDelimited):
+                        // ThreadPersonalized: tid 1, dislikeResource 5.
+                        var personalized = ProtoReader(inner.readBytes())
+                        var tid: Int64 = 0
+                        var reasons: [DislikeOption] = []
+                        while let field = personalized.nextTag() {
+                            switch (field.field, field.wire) {
+                            case (1, .varint): tid = personalized.readInt64()
+                            case (5, .lengthDelimited):
+                                var reason = ProtoReader(personalized.readBytes())
+                                var text = ""
+                                var reasonId = 0
+                                var extra = ""
+                                while let reasonField = reason.nextTag() {
+                                    switch (reasonField.field, reasonField.wire) {
+                                    case (1, .lengthDelimited): text = reason.readString()
+                                    case (2, .varint): reasonId = Int(reason.readUInt32())
+                                    case (3, .lengthDelimited): extra = reason.readString()
+                                    default: reason.skip(reasonField.wire)
+                                    }
+                                }
+                                if reasonId != 0 {
+                                    reasons.append(DislikeOption(id: reasonId, reason: text, extra: extra))
+                                }
+                            default: personalized.skip(field.wire)
+                            }
+                        }
+                        if tid != 0, !reasons.isEmpty {
+                            options[tid] = reasons
+                        }
                     default: inner.skip(nested.wire)
                     }
                 }
             } else {
                 reader.skip(tag.wire)
             }
+        }
+        for index in threads.indices where options[threads[index].id] != nil {
+            threads[index].dislikeOptions = options[threads[index].id] ?? []
         }
         return (threads, page)
     }

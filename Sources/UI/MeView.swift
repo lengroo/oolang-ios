@@ -76,6 +76,26 @@ struct MeView: View {
                         } label: {
                             Label("我的收藏", systemImage: "bookmark")
                         }
+                        NavigationLink {
+                            LikedView()
+                        } label: {
+                            Label("赞过的", systemImage: "heart")
+                        }
+                        NavigationLink {
+                            ThreadHistoryView()
+                        } label: {
+                            Label("最近浏览", systemImage: "clock")
+                        }
+                        NavigationLink {
+                            DislikedForumsView()
+                        } label: {
+                            Label("屏蔽的吧", systemImage: "eye.slash")
+                        }
+                        NavigationLink {
+                            BlackListView()
+                        } label: {
+                            Label("拉黑的用户", systemImage: "person.slash")
+                        }
                     }
 
                     if account.accounts.count > 1 {

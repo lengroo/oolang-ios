@@ -87,7 +87,7 @@ final class TiebaClient {
 
     /// Posts one form request: the business parameters with the common ones, then sign and sig.
     @discardableResult
-    func postForm(_ profile: TiebaProfile, path: String, params business: [(String, String)], includeTbs: Bool = false, withSig: Bool = false, omitCommon: Set<String> = []) async throws -> Data {
+    func postForm(_ profile: TiebaProfile, path: String, params business: [(String, String)], includeTbs: Bool = false, withSig: Bool = false, omitCommon: Set<String> = [], extraHeaders: [(String, String)] = []) async throws -> Data {
         let businessNames = Set(business.map { $0.0 })
         let common = params.form(profile, includeTbs: includeTbs)
             .filter { !businessNames.contains($0.0) && !omitCommon.contains($0.0) }
@@ -97,6 +97,9 @@ final class TiebaClient {
             .joined(separator: "&")
         var request = self.request(profile, path: path, method: "POST")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        for (name, value) in extraHeaders {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         request.httpBody = Data(body.utf8)
         let (data, response) = try await session.data(for: request)
         try checkStatus(response)

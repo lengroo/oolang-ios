@@ -265,6 +265,7 @@ enum PbDecode {
         var forumName = ""
         var video: TiebaVideo?
         var media: [RichContent] = []
+        var poll: Poll?
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readInt64()
@@ -281,6 +282,7 @@ enum PbDecode {
             case (28, .lengthDelimited): forumName = reader.readString()
             case (45, .varint): createTime = Int(reader.readInt32())
             case (56, .varint): authorId = reader.readInt64()
+            case (74, .lengthDelimited): poll = pollInfo(reader.readBytes())
             case (124, .varint): agreeNum = Int(reader.readInt32())
             case (79, .lengthDelimited): video = self.video(reader.readBytes())
             default: reader.skip(tag.wire)
@@ -290,7 +292,55 @@ enum PbDecode {
             id: id, title: title, replyNum: replyNum, viewNum: viewNum, agreeNum: agreeNum,
             commentNum: commentNum, createTime: createTime, isTop: isTop, isGood: isGood,
             author: author ?? users[authorId], abstracts: abstracts,
-            forumId: forumId, forumName: forumName, video: video, media: media
+            forumId: forumId, forumName: forumName, video: video, media: media, poll: poll
+        )
+    }
+
+    /// PollInfo, field 74 of ThreadInfo.
+    private static func pollInfo(_ bytes: [UInt8]) -> Poll? {
+        var reader = ProtoReader(bytes)
+        var title = ""
+        var isMulti = false
+        var totalVotes: Int64 = 0
+        var isPolled = false
+        var polledValue = ""
+        var endTime = 0
+        var options: [PollOption] = []
+        var status = 0
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (2, .varint): isMulti = reader.readInt32() != 0
+            case (5, .varint): isPolled = reader.readInt32() != 0
+            case (6, .lengthDelimited): polledValue = reader.readString()
+            case (8, .varint): endTime = Int(reader.readInt32())
+            case (9, .lengthDelimited):
+                var option = ProtoReader(reader.readBytes())
+                var id = 0
+                var votes: Int64 = 0
+                var text = ""
+                var image = ""
+                while let field = option.nextTag() {
+                    switch (field.field, field.wire) {
+                    case (1, .varint): id = Int(option.readInt32())
+                    case (2, .varint): votes = option.readInt64()
+                    case (3, .lengthDelimited): text = option.readString()
+                    case (4, .lengthDelimited): image = option.readString()
+                    default: option.skip(field.wire)
+                    }
+                }
+                if id != 0 {
+                    options.append(PollOption(id: id, votes: votes, text: text, image: image))
+                }
+            case (10, .varint): status = Int(reader.readInt32())
+            case (11, .varint): totalVotes = reader.readInt64()
+            case (12, .lengthDelimited): title = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        guard !options.isEmpty else { return nil }
+        return Poll(
+            title: title, isMulti: isMulti, totalVotes: totalVotes, isPolled: isPolled,
+            polledValue: polledValue, endTime: endTime, options: options, status: status
         )
     }
 
@@ -385,6 +435,36 @@ enum PbDecode {
         )
     }
 
+    /// GeneralTabListResponseData: general_list 1, has_more 2, user_list 3, page_data 14.
+    /// It is not the forum page's shape — the threads are field 1, not field 7 — so the
+    /// forum page's decoder would come back empty here.
+    static func generalTabPage(_ bytes: [UInt8]) -> ForumPage {
+        var reader = ProtoReader(bytes)
+        var threads: [ThreadSummary] = []
+        var hasMore = false
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                let data = reader.readBytes()
+                let users = userTable(data, listField: 3)
+                var inner = ProtoReader(data)
+                while let nested = inner.nextTag() {
+                    switch (nested.field, nested.wire) {
+                    case (1, .lengthDelimited): threads.append(thread(inner.readBytes(), users: users))
+                    case (2, .varint): hasMore = inner.readInt32() != 0
+                    default: inner.skip(nested.wire)
+                    }
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return ForumPage(
+            forum: nil,
+            threads: threads,
+            page: PageInfo(currentPage: 0, totalPage: 0, hasMore: hasMore, totalCount: 0)
+        )
+    }
+
     // MARK: - Responses
 
     /// FrsPageResponse: error = 1, data = 2 (user 1, forum 2, page 4, thread_list 7).
@@ -393,6 +473,7 @@ enum PbDecode {
         var forum: ForumDetail?
         var threads: [ThreadSummary] = []
         var page = PageInfo.first
+        var tabs: [ForumTab] = []
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
                 let data = reader.readBytes()
@@ -404,6 +485,7 @@ enum PbDecode {
                     case (2, .lengthDelimited): forum = forumDetail(inner.readBytes())
                     case (4, .lengthDelimited): page = self.page(inner.readBytes())
                     case (7, .lengthDelimited): threads.append(thread(inner.readBytes(), users: users))
+                    case (37, .lengthDelimited): tabs = navTabs(inner.readBytes())
                     default: inner.skip(nested.wire)
                     }
                 }
@@ -411,7 +493,38 @@ enum PbDecode {
                 reader.skip(tag.wire)
             }
         }
-        return ForumPage(forum: forum, threads: threads, page: page)
+        return ForumPage(forum: forum, threads: threads, page: page, tabs: tabs)
+    }
+
+    /// NavTabInfo, field 1, as FrsTabInfo: tabId 1, tabType 2, tabName 3, isGeneralTab 7.
+    /// Only the general tabs the moderators set up are kept (tabType 15).
+    private static func navTabs(_ bytes: [UInt8]) -> [ForumTab] {
+        var reader = ProtoReader(bytes)
+        var tabs: [ForumTab] = []
+        while let tag = reader.nextTag() {
+            guard tag.field == 1, tag.wire == .lengthDelimited else {
+                reader.skip(tag.wire)
+                continue
+            }
+            var tab = ProtoReader(reader.readBytes())
+            var tabId = 0
+            var tabType = 0
+            var tabName = ""
+            var isGeneral = 0
+            while let field = tab.nextTag() {
+                switch (field.field, field.wire) {
+                case (1, .varint): tabId = Int(tab.readInt32())
+                case (2, .varint): tabType = Int(tab.readInt32())
+                case (3, .lengthDelimited): tabName = tab.readString()
+                case (7, .varint): isGeneral = Int(tab.readInt32())
+                default: tab.skip(field.wire)
+                }
+            }
+            if isGeneral == 1 && tabType == 15 && tabId != 0 {
+                tabs.append(ForumTab(tabId: tabId, tabName: tabName, tabType: tabType))
+            }
+        }
+        return tabs
     }
 
     /// ThreadListResponse: data 1 thread_list, and the same thread shape as frs/page.
