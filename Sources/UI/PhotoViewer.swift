@@ -153,20 +153,23 @@ struct ViewerRequest: Identifiable {
     /// When non-zero and `loadReplies` is on, the viewer keeps fetching the thread's
     /// pages while it is open and appends the replies' pictures after the ones it
     /// started with, so swiping never runs out of pictures while later pages still
-    /// have them. Plain ids and a flag — not a closure — so the rows that build this
-    /// request stay cheap for the compiler to type-check.
+    /// have them. When `loadSubReplies` is on, the sub-replies' pictures join too.
+    /// Plain ids and flags — not closures — so the rows that build this request stay
+    /// cheap for the compiler to type-check.
     let threadId: Int64
     let forumId: Int64
     let loadReplies: Bool
+    let loadSubReplies: Bool
 
     /// Explicit initializer: the memberwise one is not relied on, so every call site
     /// resolves to exactly this signature.
-    init(images: [RichContent], startIndex: Int, threadId: Int64 = 0, forumId: Int64 = 0, loadReplies: Bool = false) {
+    init(images: [RichContent], startIndex: Int, threadId: Int64 = 0, forumId: Int64 = 0, loadReplies: Bool = false, loadSubReplies: Bool = false) {
         self.images = images
         self.startIndex = startIndex
         self.threadId = threadId
         self.forumId = forumId
         self.loadReplies = loadReplies
+        self.loadSubReplies = loadSubReplies
     }
 }
 
@@ -185,6 +188,8 @@ struct PhotoViewer: View {
     let threadId: Int64
     let forumId: Int64
     let loadReplies: Bool
+    /// Whether the fetched pages also contribute the sub-replies' pictures.
+    let loadSubReplies: Bool
     @State private var index: Int
     @State private var dragX: CGFloat = 0
     @State private var zoomed = false
@@ -200,10 +205,11 @@ struct PhotoViewer: View {
     @State private var notice: String?
     @State private var saving = false
 
-    init(images: [RichContent], startIndex: Int = 0, threadId: Int64 = 0, forumId: Int64 = 0, loadReplies: Bool = false) {
+    init(images: [RichContent], startIndex: Int = 0, threadId: Int64 = 0, forumId: Int64 = 0, loadReplies: Bool = false, loadSubReplies: Bool = false) {
         self.threadId = threadId
         self.forumId = forumId
         self.loadReplies = loadReplies
+        self.loadSubReplies = loadSubReplies
         _images = State(initialValue: images)
         _knownImageURLs = State(initialValue: Set(images.compactMap { $0.imageURL?.absoluteString }))
         _index = State(initialValue: min(max(0, startIndex), max(0, images.count - 1)))
@@ -213,8 +219,12 @@ struct PhotoViewer: View {
         images.indices.contains(index) ? images[index] : nil
     }
 
-    /// Fetches the next page of the thread and appends its pictures — each reply's own
-    /// pictures and the ones inside its sub-replies — skipping any already shown.
+    /// Fetches the next page of the thread and appends each reply's own pictures,
+    /// skipping any already shown. Sub-replies' pictures join only when the setting
+    /// says so. A failed fetch changes nothing, so the next swipe tries again; a page
+    /// with no pictures walks on to the next one (at most three pages per call), so
+    /// the viewer never stops on a picture-less page while later pages still have
+    /// pictures.
     /// A failed fetch changes nothing, so the next swipe tries again; a page with no
     /// pictures walks on to the next one (at most three pages per call), so the viewer
     /// never stops on a picture-less page while later pages still have pictures.
@@ -226,7 +236,10 @@ struct PhotoViewer: View {
         while attempts < 3, !repliesExhausted {
             attempts += 1
             guard let page = try? await OolongAPI.shared.threadPage(threadId: threadId, forumId: forumId, page: nextReplyPage) else { return }
-            let extra = page.posts.flatMap { $0.images + $0.subPosts.flatMap { $0.images } }
+            var extra = page.posts.flatMap { $0.images }
+            if loadSubReplies {
+                extra.append(contentsOf: page.posts.flatMap { $0.subPosts.flatMap { $0.images } })
+            }
             let fresh = extra.filter { content in
                 guard let url = content.imageURL?.absoluteString else { return false }
                 return !knownImageURLs.contains(url)

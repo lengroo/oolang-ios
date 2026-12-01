@@ -40,6 +40,7 @@ struct SettingsView: View {
                     Text("不自动加载").tag(2)
                 }
                 Toggle("大图继续滑到评论区的图", isOn: $settings.viewerLoadsReplyImages)
+                Toggle("大图也加载楼中楼的图片", isOn: $settings.viewerLoadsSubReplyImages)
                 Toggle("夜间压暗图片", isOn: $settings.imageDarkenWhenNightMode)
                 Toggle("视频自动画中画", isOn: $settings.videoAutoPip)
             } header: {

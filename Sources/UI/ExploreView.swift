@@ -99,7 +99,7 @@ struct ExploreView: View {
                 }
             }
             .fullScreenCover(item: $viewerRequest) { request in
-                PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies)
+                PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
             }
         }
     }
@@ -120,7 +120,8 @@ struct ExploreView: View {
                         startIndex: index,
                         threadId: thread.id,
                         forumId: thread.forumId,
-                        loadReplies: settings.viewerLoadsReplyImages
+                        loadReplies: settings.viewerLoadsReplyImages,
+                        loadSubReplies: settings.viewerLoadsSubReplyImages
                     )
                 },
                 isLiked: rowActions.isLiked(thread),

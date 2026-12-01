@@ -86,6 +86,14 @@ final class SettingsStore: ObservableObject {
         set { set(newValue, Keys.viewerLoadsReplyImages) }
     }
 
+    /// Whether the viewer also loads the pictures inside sub-replies (楼中楼) while
+    /// swiping through a thread. Off by default: those pictures belong to a reply
+    /// inside a reply, not to the thread itself.
+    var viewerLoadsSubReplyImages: Bool {
+        get { flag(Keys.viewerLoadsSubReplyImages, false) }
+        set { set(newValue, Keys.viewerLoadsSubReplyImages) }
+    }
+
     // MARK: - 外观
 
     var accentName: String {
@@ -121,6 +129,7 @@ final class SettingsStore: ObservableObject {
         static let imageDarkenWhenNightMode = "imageDarkenWhenNightMode"
         static let videoAutoPip = "videoAutoPip"
         static let viewerLoadsReplyImages = "viewerLoadsReplyImages"
+        static let viewerLoadsSubReplyImages = "viewerLoadsSubReplyImages"
         static let feedAutoRefresh = "feedAutoRefresh"
         static let homePageShowHistoryForum = "homePageShowHistoryForum"
         static let recordThreadHistory = "recordThreadHistory"
