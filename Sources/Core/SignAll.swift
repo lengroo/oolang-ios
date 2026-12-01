@@ -3,8 +3,10 @@ import Foundation
 /// Signing in to every forum the account follows, the way OKSigner does it on Android.
 ///
 /// The flow is not "send every id to msign": the server only covers forums at or above a level it
-/// names, and only as many at a time as it allows. Anything outside those limits is signed one by
-/// one with c/c/forum/sign, and a forum already signed today is skipped.
+/// names, and only while it allows one-click sign-in at all. Anything outside those limits is
+/// signed one by one with c/c/forum/sign, and a forum already signed today is skipped. A forum
+/// the batch call did not sign is also signed one by one afterwards, so the count only grows
+/// for forums the server actually signed.
 enum SignAll {
     struct Report {
         var signed = 0
@@ -30,7 +32,7 @@ enum SignAll {
         // game and the batch limit carries it — a failed lookup should not stop the sign-in.
         let limits = try? await FormAPI.shared.signForumList()
         let lowestLevel = limits?.minLevel ?? 0
-        var budget = limits?.stepNumber ?? maxPerRequest
+        let stepNumber = limits?.stepNumber ?? maxPerRequest
 
         // 2. The forums, a page at a time.
         var forums: [ForumSummary] = []
@@ -53,29 +55,33 @@ enum SignAll {
         report.skipped = forums.count - pending.count
         if pending.isEmpty { return report }
 
-        // 4. One-click sign-in covers the eligible ones, as many as the server allows.
+        // 4. One-click sign-in covers the eligible ones, 50 per request. The step number is
+        // a gate, not a budget: upstream signs every forum at or above the level this way
+        // once the server allows one-click sign-in at all (a step number of 0 means none).
+        let useMSign = stepNumber > 0
         var eligible: [Int64] = []
-        for forum in pending where forum.level >= lowestLevel && budget > 0 {
-            eligible.append(forum.id)
-            budget -= 1
+        if useMSign {
+            for forum in pending where forum.level >= lowestLevel {
+                eligible.append(forum.id)
+            }
         }
 
+        var signedViaMSign: Set<Int64> = []
         var index = 0
         while index < eligible.count {
             let batch = Array(eligible[index..<min(index + maxPerRequest, eligible.count)])
             progress?("正在签到 \(index + 1)–\(index + batch.count) 个吧…")
-            do {
-                let result = try await FormAPI.shared.multiSign(forumIds: batch)
-                report.signed += result.signedCount
-                report.failed += result.failedCount
-            } catch {
-                report.failed += batch.count
+            if let result = try? await FormAPI.shared.multiSign(forumIds: batch) {
+                signedViaMSign.formUnion(result.signedForumIds)
             }
+            // A failed batch is not counted here: its forums fall through to one-by-one below.
             index += maxPerRequest
         }
+        report.signed += signedViaMSign.count
 
-        // 5. Whatever one-click signing could not take, goes one forum at a time.
-        let remaining = pending.filter { !eligible.contains($0.id) }
+        // 5. Whatever one-click signing did not sign, goes one forum at a time — including
+        // forums the batch call attempted but did not sign, so a refused batch still gets signed.
+        let remaining = pending.filter { !signedViaMSign.contains($0.id) }
         for forum in remaining {
             progress?("正在签到 \(forum.name)")
             do {

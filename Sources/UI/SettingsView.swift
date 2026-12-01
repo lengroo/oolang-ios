@@ -39,6 +39,7 @@ struct SettingsView: View {
                     Text("仅 Wi-Fi 加载大图").tag(1)
                     Text("不自动加载").tag(2)
                 }
+                Toggle("大图继续滑到评论区的图", isOn: $settings.viewerLoadsReplyImages)
                 Toggle("夜间压暗图片", isOn: $settings.imageDarkenWhenNightMode)
                 Toggle("视频自动画中画", isOn: $settings.videoAutoPip)
             } header: {

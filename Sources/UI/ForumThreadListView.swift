@@ -13,6 +13,7 @@ struct ForumThreadListView: View {
     @State private var errorMessage: String?
     @State private var sortType = 0
     @State private var viewerRequest: ViewerRequest?
+    @ObservedObject private var settings = SettingsStore.shared
     /// The like and open actions for this list's rows.
     @StateObject private var rowActions = ThreadRowActions()
     @State private var following = false
@@ -84,7 +85,16 @@ struct ForumThreadListView: View {
                         ThreadRowView(
                             thread: thread,
                             onOpenImage: { index in
-                                viewerRequest = ViewerRequest(images: thread.previewImages, startIndex: index)
+                                viewerRequest = ViewerRequest(
+                                    images: thread.previewImages,
+                                    startIndex: index,
+                                    loadMore: settings.viewerLoadsReplyImages ? { [thread] in
+                                        let page = try? await OolongAPI.shared.threadPage(
+                                            threadId: thread.id, forumId: thread.forumId, page: 1
+                                        )
+                                        return page?.posts.flatMap { $0.images } ?? []
+                                    } : nil
+                                )
                             },
                             isLiked: rowActions.isLiked(thread),
                             onAgree: {
@@ -151,7 +161,7 @@ struct ForumThreadListView: View {
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
         .fullScreenCover(item: $viewerRequest) { request in
-            PhotoViewer(images: request.images, startIndex: request.startIndex)
+            PhotoViewer(images: request.images, startIndex: request.startIndex, loadMore: request.loadMore)
         }
         .sheet(isPresented: $showRule) {
             NavigationStack {

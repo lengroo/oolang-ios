@@ -79,6 +79,13 @@ final class SettingsStore: ObservableObject {
         set { set(newValue, Keys.videoAutoPip) }
     }
 
+    /// Whether the picture viewer keeps swiping past the opening post's pictures into the
+    /// replies' pictures.
+    var viewerLoadsReplyImages: Bool {
+        get { flag(Keys.viewerLoadsReplyImages, true) }
+        set { set(newValue, Keys.viewerLoadsReplyImages) }
+    }
+
     // MARK: - 外观
 
     var accentName: String {
@@ -113,6 +120,7 @@ final class SettingsStore: ObservableObject {
         static let imageLoadType = "image_load_type"
         static let imageDarkenWhenNightMode = "imageDarkenWhenNightMode"
         static let videoAutoPip = "videoAutoPip"
+        static let viewerLoadsReplyImages = "viewerLoadsReplyImages"
         static let feedAutoRefresh = "feedAutoRefresh"
         static let homePageShowHistoryForum = "homePageShowHistoryForum"
         static let recordThreadHistory = "recordThreadHistory"

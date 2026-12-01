@@ -68,16 +68,30 @@ struct SignResult {
 
 /// c/c/forum/msign
 struct MultiSignResult {
-    let signedCount: Int
-    let failedCount: Int
-    let errorCodes: [String]
+    /// The forums the server actually signed in this call: the entries of `info` whose
+    /// `signed` is "1". `info` is the per-forum result list — when the server refuses the
+    /// call as a whole it arrives as a string instead and decodes to nothing, so a refusal
+    /// leaves this empty and the caller signs those forums one by one.
+    let signedForumIds: Set<Int64>
+    /// Why the server refused the whole call, if it said anything.
+    let refusal: String?
 
     init(json data: Data) {
         let object = JSONBody.object(data)
-        signedCount = JSONBody.array(object["sign_in_info"]).count
-        let failed = object["sign_in_fail_info"] as? [String: Any] ?? [:]
-        failedCount = failed.count
-        errorCodes = failed.keys.sorted()
+        var signed: Set<Int64> = []
+        for entry in JSONBody.array(object["info"]) {
+            guard JSONBody.string(entry["signed"]) == "1" else { continue }
+            let id = JSONBody.int64(entry["forum_id"])
+            if id != 0 { signed.insert(id) }
+        }
+        signedForumIds = signed
+        let error = object["error"] as? [String: Any] ?? [:]
+        let candidates = [
+            JSONBody.string(error["usermsg"]),
+            JSONBody.string(object["sign_notice"]),
+            JSONBody.string(error["errmsg"]),
+        ]
+        refusal = candidates.first { !$0.isEmpty }
     }
 }
 

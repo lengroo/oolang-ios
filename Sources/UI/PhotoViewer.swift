@@ -150,6 +150,9 @@ struct ViewerRequest: Identifiable {
     let id = UUID()
     let images: [RichContent]
     let startIndex: Int
+    /// When set, the viewer fetches more pictures once it opens and appends them after the
+    /// ones it started with — for example the replies' pictures after the opening post's.
+    let loadMore: (() async -> [RichContent])? = nil
 }
 
 /// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
@@ -161,17 +164,23 @@ struct ViewerRequest: Identifiable {
 /// showed pictures), so paging is now an explicit drag on this view and every page is a
 /// plain view in the strip. While a picture is zoomed the drag pans it instead of paging.
 struct PhotoViewer: View {
-    let images: [RichContent]
+    /// The pictures the viewer shows; more can be appended by `loadMore` once it appears.
+    @State private var images: [RichContent]
+    /// When set, the viewer fetches more pictures once it opens and appends them after the
+    /// ones it started with — for example the replies' pictures after the opening post's.
+    let loadMore: (() async -> [RichContent])?
     @State private var index: Int
     @State private var dragX: CGFloat = 0
     @State private var zoomed = false
+    @State private var loadedMore = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var notice: String?
     @State private var saving = false
 
-    init(images: [RichContent], startIndex: Int = 0) {
-        self.images = images
+    init(images: [RichContent], startIndex: Int = 0, loadMore: (() async -> [RichContent])? = nil) {
+        self.loadMore = loadMore
+        _images = State(initialValue: images)
         _index = State(initialValue: min(max(0, startIndex), max(0, images.count - 1)))
     }
 
@@ -221,6 +230,20 @@ struct PhotoViewer: View {
             .onChange(of: index) { _ in
                 zoomed = false
                 notice = nil
+            }
+            .task {
+                // One extra fetch per opening: the replies' pictures join the ones tapped,
+                // skipping any the viewer already has.
+                guard !loadedMore, let loadMore else { return }
+                loadedMore = true
+                let extra = await loadMore()
+                guard !extra.isEmpty else { return }
+                let known = Set(images.compactMap { $0.imageURL?.absoluteString })
+                let fresh = extra.filter { content in
+                    guard let url = content.imageURL?.absoluteString else { return false }
+                    return !known.contains(url)
+                }
+                if !fresh.isEmpty { images.append(contentsOf: fresh) }
             }
         }
         .ignoresSafeArea()
