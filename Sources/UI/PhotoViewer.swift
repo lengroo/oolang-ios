@@ -141,14 +141,15 @@ struct PhotoImage: View {
     }
 }
 
-/// Full-screen pictures: pinch and double-tap to zoom, swipe between the pictures of one post,
+/// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
 /// long pictures scroll as a whole, and the current one saves to the photo library.
+/// Close with the × button: the old pull-down-to-dismiss drag covered the whole viewer and
+/// stole the horizontal swipe from the pager, so it is gone.
 struct PhotoViewer: View {
     let images: [RichContent]
     @State private var index: Int
 
     @Environment(\.dismiss) private var dismiss
-    @State private var drag: CGSize = .zero
     @State private var notice: String?
     @State private var saving = false
 
@@ -180,23 +181,6 @@ struct PhotoViewer: View {
                 bottomBar
             }
         }
-        .offset(y: drag.height)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onChanged { value in
-                    // Only a downward pull dismisses; sideways swipes belong to the pager.
-                    if abs(value.translation.height) > abs(value.translation.width) {
-                        drag = CGSize(width: 0, height: max(0, value.translation.height))
-                    }
-                }
-                .onEnded { _ in
-                    if drag.height > 120 {
-                        dismiss()
-                    } else {
-                        withAnimation(.easeOut(duration: 0.2)) { drag = .zero }
-                    }
-                }
-        )
         .overlay(alignment: .center) {
             if let notice {
                 Text(notice)
@@ -340,6 +324,20 @@ struct ZoomableImage: View {
     @State private var baseOffset: CGSize = .zero
 
     var body: some View {
+        Group {
+            if scale > 1 {
+                page.simultaneousGesture(panGesture)
+            } else {
+                page
+            }
+        }
+    }
+
+    /// The picture, zoom and double-tap. The pan drag is NOT attached here: body adds it only
+    /// while zoomed, so an unzoomed picture has no drag recogniser competing with the
+    /// viewer's page swipe. (The image reloads from the shared cache if the branch swaps,
+    /// so zooming in or out shows no flicker.)
+    private var page: some View {
         PhotoImage(url: url, contentMode: .fit)
             .scaleEffect(scale)
             .offset(offset)
@@ -352,17 +350,6 @@ struct ZoomableImage: View {
                         if scale <= 1.01 { reset() } else { baseScale = scale }
                     }
             )
-            .simultaneousGesture(
-                DragGesture()
-                    .onChanged { value in
-                        guard scale > 1 else { return }
-                        offset = CGSize(
-                            width: baseOffset.width + value.translation.width,
-                            height: baseOffset.height + value.translation.height
-                        )
-                    }
-                    .onEnded { _ in baseOffset = offset }
-            )
             .onTapGesture(count: 2) {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     if scale > 1 {
@@ -373,6 +360,17 @@ struct ZoomableImage: View {
                     }
                 }
             }
+    }
+
+    private var panGesture: some Gesture {
+        DragGesture()
+            .onChanged { value in
+                offset = CGSize(
+                    width: baseOffset.width + value.translation.width,
+                    height: baseOffset.height + value.translation.height
+                )
+            }
+            .onEnded { _ in baseOffset = offset }
     }
 
     private func reset() {
