@@ -27,9 +27,7 @@ struct ThreadDetailView: View {
     @State private var agreedPosts: Set<Int64> = []
     @State private var stored = false
     @State private var confirmDelete: PostModel?
-    @State private var viewerImages: [RichContent] = []
-    @State private var viewerIndex = 0
-    @State private var showViewer = false
+    @State private var viewerRequest: ViewerRequest?
     @State private var playingVideo: TiebaVideo?
     @State private var showModeration = false
     @State private var isFollowing = false
@@ -94,14 +92,10 @@ struct ThreadDetailView: View {
                             // loaded so far, not just this post's, as the thread's
                             // own picture page does.
                             let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
-                            viewerImages = posts.flatMap { $0.images }
-                            viewerIndex = before + index
-                            showViewer = true
+                            viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index)
                         },
                         onOpenSubImage: { images, index in
-                            viewerImages = images
-                            viewerIndex = index
-                            showViewer = true
+                            viewerRequest = ViewerRequest(images: images, startIndex: index)
                         },
                         onOpenVideo: { video in
                             playingVideo = video
@@ -261,8 +255,8 @@ struct ThreadDetailView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(images: viewerImages, startIndex: viewerIndex)
+        .fullScreenCover(item: $viewerRequest) { request in
+            PhotoViewer(images: request.images, startIndex: request.startIndex)
         }
         .fullScreenCover(item: $playingVideo) { video in
             VideoViewer(video: video, title: current.title)

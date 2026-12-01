@@ -12,9 +12,7 @@ struct ForumThreadListView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var sortType = 0
-    @State private var viewerImages: [RichContent] = []
-    @State private var viewerIndex = 0
-    @State private var showViewer = false
+    @State private var viewerRequest: ViewerRequest?
     /// The like and open actions for this list's rows.
     @StateObject private var rowActions = ThreadRowActions()
     @State private var following = false
@@ -86,9 +84,7 @@ struct ForumThreadListView: View {
                         ThreadRowView(
                             thread: thread,
                             onOpenImage: { index in
-                                viewerImages = thread.previewImages
-                                viewerIndex = index
-                                showViewer = true
+                                viewerRequest = ViewerRequest(images: thread.previewImages, startIndex: index)
                             },
                             isLiked: rowActions.isLiked(thread),
                             onAgree: {
@@ -154,8 +150,8 @@ struct ForumThreadListView: View {
             }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
-        .fullScreenCover(isPresented: $showViewer) {
-            PhotoViewer(images: viewerImages, startIndex: viewerIndex)
+        .fullScreenCover(item: $viewerRequest) { request in
+            PhotoViewer(images: request.images, startIndex: request.startIndex)
         }
         .sheet(isPresented: $showRule) {
             NavigationStack {

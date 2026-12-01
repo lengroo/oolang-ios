@@ -141,6 +141,17 @@ struct PhotoImage: View {
     }
 }
 
+/// One request to open the picture viewer: the pictures and where to start. The request
+/// travels with the presentation itself (fullScreenCover(item:)), so the viewer can never
+/// open with stale pictures: the old isPresented plus separate images/index state opened
+/// an empty viewer on the very first tap, because the cover read the pictures before the
+/// tap's update had landed, and only later taps showed them.
+struct ViewerRequest: Identifiable {
+    let id = UUID()
+    let images: [RichContent]
+    let startIndex: Int
+}
+
 /// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
 /// long pictures scroll as a whole, and the current one saves to the photo library.
 /// Close with the × button.

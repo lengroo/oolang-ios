@@ -22,9 +22,7 @@ struct ExploreView: View {
     @State private var lastRequestUnix: Int64 = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
-    @State private var viewerImages: [RichContent] = []
-    @State private var viewerIndex = 0
-    @State private var showViewer = false
+    @State private var viewerRequest: ViewerRequest?
     @State private var toast: String?
     @State private var dislikedThreadIds: Set<Int64> = []
     @State private var dislikedForumIds: Set<Int64> = []
@@ -94,9 +92,7 @@ struct ExploreView: View {
                             ExploreRow(
                                 thread: thread,
                                 onOpenImage: { index in
-                                    viewerImages = thread.previewImages
-                                    viewerIndex = index
-                                    showViewer = true
+                                    viewerRequest = ViewerRequest(images: thread.previewImages, startIndex: index)
                                 },
                                 isLiked: rowActions.isLiked(thread),
                                 onAgree: {
@@ -150,8 +146,8 @@ struct ExploreView: View {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)
                 }
             }
-            .fullScreenCover(isPresented: $showViewer) {
-                PhotoViewer(images: viewerImages, startIndex: viewerIndex)
+            .fullScreenCover(item: $viewerRequest) { request in
+                PhotoViewer(images: request.images, startIndex: request.startIndex)
             }
         }
     }
