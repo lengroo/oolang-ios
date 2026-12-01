@@ -256,7 +256,7 @@ struct ThreadDetailView: View {
             }
         }
         .fullScreenCover(item: $viewerRequest) { request in
-            PhotoViewer(images: request.images, startIndex: request.startIndex)
+            PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies)
         }
         .fullScreenCover(item: $playingVideo) { video in
             VideoViewer(video: video, title: current.title)
