@@ -150,10 +150,11 @@ struct ViewerRequest: Identifiable {
     let id = UUID()
     let images: [RichContent]
     let startIndex: Int
-    /// When non-zero and `loadReplies` is on, the viewer fetches the thread's first page
-    /// once it opens and appends the replies' pictures after the ones it started with.
-    /// Plain ids and a flag — not a closure — so the rows that build this request stay
-    /// cheap for the compiler to type-check.
+    /// When non-zero and `loadReplies` is on, the viewer keeps fetching the thread's
+    /// pages while it is open and appends the replies' pictures after the ones it
+    /// started with, so swiping never runs out of pictures while later pages still
+    /// have them. Plain ids and a flag — not a closure — so the rows that build this
+    /// request stay cheap for the compiler to type-check.
     let threadId: Int64
     let forumId: Int64
     let loadReplies: Bool
@@ -187,7 +188,13 @@ struct PhotoViewer: View {
     @State private var index: Int
     @State private var dragX: CGFloat = 0
     @State private var zoomed = false
-    @State private var loadedMore = false
+    /// The next thread page to fetch replies' pictures from, and whether there are
+    /// no more pages (or a fetch is already running).
+    @State private var nextReplyPage = 1
+    @State private var repliesExhausted = false
+    @State private var loadingReplies = false
+    /// Picture addresses the viewer already shows, so a fetched page never re-adds one.
+    @State private var knownImageURLs: Set<String>
 
     @Environment(\.dismiss) private var dismiss
     @State private var notice: String?
@@ -198,11 +205,43 @@ struct PhotoViewer: View {
         self.forumId = forumId
         self.loadReplies = loadReplies
         _images = State(initialValue: images)
+        _knownImageURLs = State(initialValue: Set(images.compactMap { $0.imageURL?.absoluteString }))
         _index = State(initialValue: min(max(0, startIndex), max(0, images.count - 1)))
     }
 
     private var current: RichContent? {
         images.indices.contains(index) ? images[index] : nil
+    }
+
+    /// Fetches the next page of the thread and appends its pictures — each reply's own
+    /// pictures and the ones inside its sub-replies — skipping any already shown.
+    /// A failed fetch changes nothing, so the next swipe tries again; a page with no
+    /// pictures walks on to the next one (at most three pages per call), so the viewer
+    /// never stops on a picture-less page while later pages still have pictures.
+    private func loadMoreReplies() async {
+        guard loadReplies, threadId != 0, !loadingReplies, !repliesExhausted else { return }
+        loadingReplies = true
+        defer { loadingReplies = false }
+        var attempts = 0
+        while attempts < 3, !repliesExhausted {
+            attempts += 1
+            guard let page = try? await OolongAPI.shared.threadPage(threadId: threadId, forumId: forumId, page: nextReplyPage) else { return }
+            let extra = page.posts.flatMap { $0.images + $0.subPosts.flatMap { $0.images } }
+            let fresh = extra.filter { content in
+                guard let url = content.imageURL?.absoluteString else { return false }
+                return !knownImageURLs.contains(url)
+            }
+            if !fresh.isEmpty {
+                knownImageURLs.formUnion(fresh.compactMap { $0.imageURL?.absoluteString })
+                images.append(contentsOf: fresh)
+            }
+            if page.page.hasMore, !page.posts.isEmpty {
+                nextReplyPage += 1
+            } else {
+                repliesExhausted = true
+            }
+            if !fresh.isEmpty { break }
+        }
     }
 
     var body: some View {
@@ -252,21 +291,14 @@ struct PhotoViewer: View {
             .onChange(of: index) { _ in
                 zoomed = false
                 notice = nil
+                // Near the end of the pictures loaded so far: fetch the next page now,
+                // so the swipe after this one still has a picture waiting.
+                if index >= images.count - 3 {
+                    Task { await loadMoreReplies() }
+                }
             }
             .task {
-                // One extra fetch per opening: the replies' pictures join the ones tapped,
-                // skipping any the viewer already has.
-                guard !loadedMore, loadReplies, threadId != 0 else { return }
-                loadedMore = true
-                let page = try? await OolongAPI.shared.threadPage(threadId: threadId, forumId: forumId, page: 1)
-                let extra = page?.posts.flatMap { $0.images } ?? []
-                guard !extra.isEmpty else { return }
-                let known = Set(images.compactMap { $0.imageURL?.absoluteString })
-                let fresh = extra.filter { content in
-                    guard let url = content.imageURL?.absoluteString else { return false }
-                    return !known.contains(url)
-                }
-                if !fresh.isEmpty { images.append(contentsOf: fresh) }
+                await loadMoreReplies()
             }
         }
         .ignoresSafeArea()
@@ -292,6 +324,12 @@ struct PhotoViewer: View {
                     next = min(index + 1, images.count - 1)
                 } else if value.translation.width > 80 || predicted > width * 0.4 {
                     next = max(index - 1, 0)
+                }
+                // Swiping left on the last picture is a request for more: the next
+                // page of replies may hold pictures this viewer has not loaded yet,
+                // and a failed fetch gets its retry here.
+                if next == index, index == images.count - 1, value.translation.width < -80 {
+                    Task { await loadMoreReplies() }
                 }
                 withAnimation(.easeOut(duration: 0.25)) {
                     index = next
