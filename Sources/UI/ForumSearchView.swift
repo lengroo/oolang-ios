@@ -58,7 +58,7 @@ struct ForumSearchView: View {
                             .lineLimit(2)
                         if !item.content.isEmpty {
                             Text(item.content)
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(OolongTheme.secondaryText)
                                 .lineLimit(2)
                         }
@@ -71,7 +71,7 @@ struct ForumSearchView: View {
                         .font(.caption2)
                         .foregroundStyle(OolongTheme.secondaryText)
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             }
 
@@ -79,8 +79,7 @@ struct ForumSearchView: View {
                 if isLoading {
                     LoadingRow()
                 } else {
-                    Button("加载更多") { Task { await search(reset: false) } }
-                        .frame(maxWidth: .infinity)
+                    LoadMoreButton { Task { await search(reset: false) } }
                 }
             }
         }

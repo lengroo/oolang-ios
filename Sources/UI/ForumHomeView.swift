@@ -92,7 +92,9 @@ struct ForumHomeView: View {
                     .buttonStyle(.borderless)
                 }
             }
+            .padding(.vertical, 4)
         }
+        .listRowBackground(OolongTheme.card)
     }
 
     @ViewBuilder
@@ -134,7 +136,7 @@ struct ForumHomeView: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                 }
 
-                HStack(spacing: 14) {
+                HStack(spacing: 10) {
                     Button {
                         Task { await signFollowed() }
                     } label: {
@@ -143,27 +145,40 @@ struct ForumHomeView: View {
                                 ProgressView().controlSize(.small)
                                 Text("签到中…")
                             }
-                            .font(.footnote)
+                            .font(.footnote.weight(.semibold))
                         } else {
                             Label("一键签到", systemImage: "checkmark.seal")
-                                .font(.footnote)
+                                .font(.footnote.weight(.semibold))
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(OolongTheme.accentSoft, in: Capsule())
+                    .foregroundStyle(OolongTheme.accent)
                     .disabled(signing || followed.isEmpty)
+                    .opacity(signing || followed.isEmpty ? 0.5 : 1)
 
                     Button {
                         showAllFollowed = true
                     } label: {
                         Label("全部关注", systemImage: "list.bullet")
-                            .font(.footnote)
+                            .font(.footnote.weight(.medium))
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(OolongTheme.card, in: Capsule())
+                    .foregroundStyle(OolongTheme.secondaryText)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
 
                 if let signMessage {
                     Text(signMessage)
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(OolongTheme.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                 }
             } header: {
                 Text("关注的吧")
@@ -179,7 +194,10 @@ struct ForumHomeView: View {
             Section("最近逛过") {
                 ForEach(recents, id: \.self) { name in
                     NavigationLink(value: name) {
-                        Label(name, systemImage: "bubble.left.and.bubble.right")
+                        HStack(spacing: 10) {
+                            MenuIcon(systemName: "bubble.left.and.bubble.right")
+                            Text(name).font(.subheadline)
+                        }
                     }
                 }
                 .onDelete { offsets in
@@ -253,24 +271,18 @@ struct FollowedForumCard: View {
 
     var body: some View {
         Button(action: onOpen) {
-            VStack(spacing: 6) {
-                AvatarView(url: forum.avatarURL, name: forum.name, size: 52)
-                    .overlay(Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5))
+            VStack(spacing: 7) {
+                AvatarView(url: forum.avatarURL, name: forum.name, size: 56, ring: true)
 
                 Text(forum.name)
-                    .font(.caption.weight(.medium))
+                    .font(.caption.weight(.semibold))
                     .lineLimit(1)
                     .frame(maxWidth: 72)
 
                 if forum.isSigned {
-                    Label("已签", systemImage: "checkmark.seal.fill")
-                        .labelStyle(.titleAndIcon)
-                        .font(.system(size: 10))
-                        .foregroundStyle(OolongTheme.accent)
+                    TagBadge(text: "已签")
                 } else if forum.level > 0 {
-                    Text("Lv.\(forum.level)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(OolongTheme.secondaryText)
+                    TagBadge(text: "Lv.\(forum.level)", tint: OolongTheme.secondaryText)
                 } else {
                     Text(shortCount(forum.memberNum))
                         .font(.system(size: 10))
@@ -278,8 +290,8 @@ struct FollowedForumCard: View {
                 }
             }
             .frame(width: 80)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.vertical, 10)
+            .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
     }

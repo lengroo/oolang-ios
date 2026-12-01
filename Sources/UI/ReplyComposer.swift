@@ -35,12 +35,22 @@ struct ReplyComposer: View {
                         .padding(.horizontal)
                 }
 
-                TextEditor(text: $content)
-                    .font(.body)
-                    .padding(8)
-                    .frame(minHeight: 180)
-                    .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.corner, style: .continuous))
-                    .padding(.horizontal)
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $content)
+                        .font(.body)
+                        .padding(8)
+                        .frame(minHeight: 180)
+                        .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.corner, style: .continuous))
+                    if content.isEmpty {
+                        Text("写点什么…")
+                            .font(.body)
+                            .foregroundStyle(OolongTheme.secondaryText.opacity(0.7))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 16)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.horizontal)
 
                 if showEmoticons {
                     EmoticonPicker { token in
@@ -91,6 +101,8 @@ struct ReplyComposer: View {
                     } label: {
                         if isSending { ProgressView() } else { Text("发送").bold() }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(OolongTheme.accent)
                     .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                 }
             }

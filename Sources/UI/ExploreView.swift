@@ -47,8 +47,15 @@ struct ExploreView: View {
 
                 if let toast {
                     Section {
-                        Text(toast).font(.footnote).foregroundStyle(OolongTheme.accent)
+                        Text(toast)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(OolongTheme.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                     }
+                    .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
+                    .listRowBackground(Color.clear)
                 }
 
                 if tab == .topics {
@@ -68,8 +75,7 @@ struct ExploreView: View {
                         threadRow(thread)
                     }
                     if !threads.isEmpty && !isLoading && hasMore {
-                        Button("加载更多") { Task { await loadMore() } }
-                            .frame(maxWidth: .infinity)
+                        LoadMoreButton { Task { await loadMore() } }
                     }
                 }
             }
@@ -275,15 +281,15 @@ struct ExploreRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if !thread.forumName.isEmpty {
                     ForumChip(name: thread.forumName)
                 }
                 if let author = thread.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 22)
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 24, ring: true)
                     Text(author.displayName)
-                        .font(.caption.weight(.medium))
+                        .font(.caption.weight(.semibold))
                 }
                 Text(thread.createdDate.relativeDescription)
                     .font(.caption2)
@@ -291,11 +297,11 @@ struct ExploreRow: View {
                 Spacer()
             }
             Text(thread.title.isEmpty ? "（无标题）" : thread.title)
-                .font(.subheadline.weight(.medium))
+                .font(.subheadline.weight(.semibold))
                 .lineLimit(2)
             if !thread.previewText.isEmpty {
                 Text(thread.previewText)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(OolongTheme.secondaryText)
                     .lineLimit(3)
             }
@@ -304,28 +310,27 @@ struct ExploreRow: View {
             // list, the comment button opens it. Both are padded to a tappable
             // height with room above, so a tap aimed here cannot land on the
             // picture grid right above it and open the viewer instead.
-            HStack(spacing: 16) {
+            HStack(spacing: 18) {
                 Button(action: { onOpenThread?() }) {
-                    Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
+                    StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Button(action: { onAgree?() }) {
                     Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.caption2)
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(isLiked ? OolongTheme.accent : OolongTheme.secondaryText)
                 Spacer()
-                Label(thread.viewNum.abbreviated, systemImage: "eye")
+                StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
                     .padding(.vertical, 6)
             }
-            .font(.caption2)
-            .foregroundStyle(OolongTheme.secondaryText)
             .padding(.top, 2)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, OolongTheme.rowPadding)
     }
 }

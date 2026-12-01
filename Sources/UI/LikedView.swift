@@ -35,9 +35,9 @@ struct LikedView: View {
 
             if let errorMessage {
                 Section {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                    ErrorBanner(message: errorMessage) { Task { await reload() } }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
             }
 
@@ -91,18 +91,7 @@ struct LikedView: View {
             }
 
             if hasMore && !isLoading && (mode == .threads ? !threads.isEmpty : !replies.isEmpty) {
-                Section {
-                    Button {
-                        Task { await loadMore() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text("加载更多")
-                                .font(.footnote)
-                            Spacer()
-                        }
-                    }
-                }
+                LoadMoreButton { Task { await loadMore() } }
             }
         }
         .navigationTitle("赞过的")
@@ -124,14 +113,13 @@ struct LikedView: View {
     /// One reply the user liked, under the thread it was made in.
     private func likedReplyRow(_ reply: LikedReply) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                AvatarView(url: TiebaUser.portraitURL(reply.authorPortrait), name: reply.authorName, size: 18)
+            HStack(spacing: 8) {
+                AvatarView(url: TiebaUser.portraitURL(reply.authorPortrait), name: reply.authorName, size: 24, ring: true)
                 Text(reply.authorName)
-                    .font(.caption)
-                    .foregroundStyle(OolongTheme.secondaryText)
+                    .font(.caption.weight(.semibold))
                 Spacer()
                 Text(reply.createdDate, style: .relative)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(OolongTheme.secondaryText)
             }
             if !reply.content.isEmpty {
@@ -143,7 +131,11 @@ struct LikedView: View {
                 .font(.footnote)
                 .foregroundStyle(OolongTheme.secondaryText)
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
         }
+        .padding(.vertical, 2)
     }
 
     private func reload() async {

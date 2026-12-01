@@ -134,7 +134,8 @@ struct VideoViewer: View {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 22))
                         .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 52, height: 52)
+                        .background(.white.opacity(0.14), in: Circle())
                 }
 
                 Spacer()

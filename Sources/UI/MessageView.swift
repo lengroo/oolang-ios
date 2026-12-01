@@ -54,11 +54,11 @@ struct MessageView: View {
             }
             if selected == .agreeMe {
                 ForEach(agrees) { item in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
-                            AvatarView(url: item.agreeer?.portraitURL, name: item.agreeer?.displayName ?? "?", size: 28)
+                            AvatarView(url: item.agreeer?.portraitURL, name: item.agreeer?.displayName ?? "?", size: 32, ring: true)
                             Text(item.agreeer?.displayName ?? "有人")
-                                .font(.footnote.weight(.medium))
+                                .font(.footnote.weight(.semibold))
                             Text("赞了你").font(.caption).foregroundStyle(OolongTheme.secondaryText)
                             Spacer()
                             Text(item.createdDate.relativeDescription)
@@ -66,10 +66,15 @@ struct MessageView: View {
                                 .foregroundStyle(OolongTheme.secondaryText)
                         }
                         if let thread = item.thread {
-                            Text(thread.title).font(.subheadline).lineLimit(2)
+                            Text(thread.title)
+                                .font(.subheadline)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             } else {
                 if feeds.isEmpty && !isLoading {
@@ -83,27 +88,28 @@ struct MessageView: View {
                 ForEach(feeds, id: \.id) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
-                            AvatarView(url: TiebaUser.portraitURL(item.portrait), name: item.userName, size: 28)
-                            Text(item.userName).font(.footnote.weight(.medium))
+                            AvatarView(url: TiebaUser.portraitURL(item.portrait), name: item.userName, size: 32, ring: true)
+                            Text(item.userName).font(.footnote.weight(.semibold))
                             Spacer()
                             Text(Date(timeIntervalSince1970: TimeInterval(item.time)).relativeDescription)
                                 .font(.caption2)
                                 .foregroundStyle(OolongTheme.secondaryText)
                         }
-                        Text(item.threadTitle).font(.subheadline).lineLimit(1)
+                        Text(item.threadTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(item.content)
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(OolongTheme.secondaryText)
                             .lineLimit(3)
-                        Text(item.forumName).font(.caption2).foregroundStyle(OolongTheme.secondaryText)
+                        if !item.forumName.isEmpty {
+                            ForumChip(name: item.forumName)
+                        }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             }
 
             if hasMore && !isLoading && !(feeds.isEmpty && agrees.isEmpty) {
-                Button("加载更多") { Task { await loadMore() } }
-                    .frame(maxWidth: .infinity)
+                LoadMoreButton { Task { await loadMore() } }
             }
         }
         .navigationTitle(mode.rawValue)

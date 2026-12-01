@@ -115,6 +115,7 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
+        .tint(OolongTheme.accent)
         .task { await measureCache() }
         .confirmationDialog("清理图片缓存？", isPresented: $showClearConfirm) {
             Button("清理", role: .destructive) {

@@ -37,14 +37,14 @@ struct EmoticonPicker: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
             } else {
                 Text("\(number)")
                     .font(.system(size: 11))
                     .foregroundStyle(OolongTheme.secondaryText)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 48, height: 48)
         .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

@@ -48,8 +48,7 @@ struct ThreadStoreView: View {
                 }
             }
             if hasMore && !threads.isEmpty && !isLoading {
-                Button("加载更多") { Task { await loadMore() } }
-                    .frame(maxWidth: .infinity)
+                LoadMoreButton { Task { await loadMore() } }
             }
         }
         .navigationTitle("我的收藏")

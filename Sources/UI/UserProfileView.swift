@@ -29,18 +29,24 @@ struct UserProfileView: View {
             if let profile, let user = profile.user {
                 Section {
                     HStack(spacing: 14) {
-                        AvatarView(url: user.portraitURL, name: user.displayName, size: 64)
-                        VStack(alignment: .leading, spacing: 4) {
+                        AvatarView(url: user.portraitURL, name: user.displayName, size: 72, ring: true)
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(user.displayName).font(.title3.weight(.semibold))
                             if !user.name.isEmpty, user.name != user.displayName {
                                 Text("@\(user.name)").font(.caption).foregroundStyle(OolongTheme.secondaryText)
                             }
-                            HStack(spacing: 10) {
-                                if user.level > 0 { Text("等级 \(user.level)") }
-                                Text(profile.isFriend ? "已关注" : "未关注")
+                            HStack(spacing: 8) {
+                                if user.level > 0 {
+                                    TagBadge(text: "Lv.\(user.level)", tint: OolongTheme.secondaryText)
+                                }
+                                if profile.isFriend {
+                                    TagBadge(text: "已关注")
+                                } else {
+                                    Text("未关注")
+                                        .font(.caption2)
+                                        .foregroundStyle(OolongTheme.secondaryText)
+                                }
                             }
-                            .font(.caption2)
-                            .foregroundStyle(OolongTheme.secondaryText)
                         }
                         Spacer()
                     }
@@ -55,12 +61,16 @@ struct UserProfileView: View {
                         } label: {
                             Label(isFollowing || profile.isFriend ? "取消关注" : "关注", systemImage: "person.badge.plus")
                         }
+                        .buttonStyle(.bordered)
+                        .tint(OolongTheme.accent)
                         Button {
                             guard account.isSignedIn else { showLogin = true; return }
                             Task { await toggleBlock() }
                         } label: {
                             Label(isBlocked ? "解除屏蔽" : "屏蔽这个人", systemImage: isBlocked ? "hand.raised.slash" : "hand.raised")
                         }
+                        .buttonStyle(.bordered)
+                        .tint(isBlocked ? OolongTheme.accent : OolongTheme.secondaryText)
                         .disabled(blocking)
                     }
                 }
@@ -73,10 +83,10 @@ struct UserProfileView: View {
                                     NavigationLink {
                                         ForumThreadListView(forumName: forum.name)
                                     } label: {
-                                        VStack(spacing: 4) {
-                                            AvatarView(url: forum.avatarURL, name: forum.name, size: 44)
+                                        VStack(spacing: 5) {
+                                            AvatarView(url: forum.avatarURL, name: forum.name, size: 48, ring: true)
                                             Text(forum.name)
-                                                .font(.caption2)
+                                                .font(.caption2.weight(.medium))
                                                 .lineLimit(1)
                                                 .frame(width: 56)
                                         }
@@ -130,23 +140,22 @@ struct UserProfileView: View {
                             forumName: item.forumName
                         )
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text(item.title.isEmpty ? "（无标题）" : item.title)
-                                .font(.subheadline.weight(.medium))
+                                .font(.subheadline.weight(.semibold))
                                 .lineLimit(2)
                             Text(item.text)
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(OolongTheme.secondaryText)
                                 .lineLimit(2)
                             HStack(spacing: 8) {
-                                Text(item.forumName)
+                                ForumChip(name: item.forumName)
                                 Text(item.createdDate.relativeDescription)
                                 Spacer()
-                                Label(String(item.replyNum), systemImage: "bubble.right")
+                                StatLabel(systemName: "bubble.right", text: String(item.replyNum))
                             }
-                            .font(.caption2)
-                            .foregroundStyle(OolongTheme.secondaryText)
                         }
+                        .padding(.vertical, 2)
                     }
                     .task {
                         if item.id == posts.last?.id { await loadMore() }
@@ -154,8 +163,7 @@ struct UserProfileView: View {
                 }
 
                 if !posts.isEmpty && !isLoading {
-                    Button("加载更多") { Task { await loadMore() } }
-                        .frame(maxWidth: .infinity)
+                    LoadMoreButton { Task { await loadMore() } }
                 }
             }
         }

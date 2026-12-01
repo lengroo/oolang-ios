@@ -14,12 +14,11 @@ struct MeView: View {
                             UserProfileView(uid: account.session?.uidValue ?? 0)
                         } label: {
                             HStack(spacing: 12) {
-                                AvatarView(url: account.user?.portraitURL ?? account.session?.portraitURL, name: account.user?.displayName ?? account.session?.displayName ?? "我", size: 56)
-                                    .overlay(Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5))
+                                AvatarView(url: account.user?.portraitURL ?? account.session?.portraitURL, name: account.user?.displayName ?? account.session?.displayName ?? "我", size: 64, ring: true)
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(account.user?.displayName ?? account.session?.displayName ?? "已登录")
-                                            .font(.headline)
+                                            .font(.title3.weight(.semibold))
                                         if let level = account.user?.level, level > 0 {
                                             TagBadge(text: "Lv.\(level)", tint: OolongTheme.secondaryText)
                                         }
@@ -32,7 +31,12 @@ struct MeView: View {
                         Button {
                             showLogin = true
                         } label: {
-                            Label("登录", systemImage: "person.crop.circle.badge.plus")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "person.crop.circle.badge.plus")
+                                Text("登录").font(.subheadline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
                         }
                     }
                 }
@@ -45,7 +49,10 @@ struct MeView: View {
                             LabeledContent {
                                 CountPill(count: account.reminder?.replyMe ?? 0)
                             } label: {
-                                Label("回复我的", systemImage: "bubble.left")
+                                HStack(spacing: 10) {
+                                    MenuIcon(systemName: "bubble.left")
+                                    Text("回复我的")
+                                }
                             }
                         }
                         NavigationLink {
@@ -54,7 +61,10 @@ struct MeView: View {
                             LabeledContent {
                                 CountPill(count: account.reminder?.atMe ?? 0)
                             } label: {
-                                Label("@我的", systemImage: "at")
+                                HStack(spacing: 10) {
+                                    MenuIcon(systemName: "at")
+                                    Text("@我的")
+                                }
                             }
                         }
                         NavigationLink {
@@ -63,7 +73,10 @@ struct MeView: View {
                             LabeledContent {
                                 CountPill(count: account.reminder?.agreeMe ?? 0)
                             } label: {
-                                Label("赞我的", systemImage: "hand.thumbsup")
+                                HStack(spacing: 10) {
+                                    MenuIcon(systemName: "hand.thumbsup")
+                                    Text("赞我的")
+                                }
                             }
                         }
                     }
@@ -72,32 +85,50 @@ struct MeView: View {
                         NavigationLink {
                             FollowedForumsView()
                         } label: {
-                            Label("关注的吧", systemImage: "list.bullet")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "list.bullet")
+                                Text("关注的吧")
+                            }
                         }
                         NavigationLink {
                             ThreadStoreView()
                         } label: {
-                            Label("我的收藏", systemImage: "bookmark")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "bookmark")
+                                Text("我的收藏")
+                            }
                         }
                         NavigationLink {
                             LikedView()
                         } label: {
-                            Label("赞过的", systemImage: "heart")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "heart")
+                                Text("赞过的")
+                            }
                         }
                         NavigationLink {
                             ThreadHistoryView()
                         } label: {
-                            Label("最近浏览", systemImage: "clock")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "clock")
+                                Text("最近浏览")
+                            }
                         }
                         NavigationLink {
                             DislikedForumsView()
                         } label: {
-                            Label("屏蔽的吧", systemImage: "eye.slash")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "eye.slash")
+                                Text("屏蔽的吧")
+                            }
                         }
                         NavigationLink {
                             BlackListView()
                         } label: {
-                            Label("拉黑的用户", systemImage: "person.slash")
+                            HStack(spacing: 10) {
+                                MenuIcon(systemName: "person.slash")
+                                Text("拉黑的用户")
+                            }
                         }
                     }
 
@@ -124,7 +155,10 @@ struct MeView: View {
                     NavigationLink {
                         SettingsView()
                     } label: {
-                        Label("设置", systemImage: "gearshape")
+                        HStack(spacing: 10) {
+                            MenuIcon(systemName: "gearshape")
+                            Text("设置")
+                        }
                     }
                 }
 

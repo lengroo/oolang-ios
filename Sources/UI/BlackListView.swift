@@ -30,23 +30,23 @@ struct BlackListView: View {
                 .listRowSeparator(.hidden)
             }
             ForEach(users) { user in
-                HStack(spacing: 10) {
-                    AvatarView(url: user.portrait.isEmpty ? nil : URL(string: user.portrait), name: user.name, size: 40)
-                    Text(user.name).font(.subheadline.weight(.medium))
+                HStack(spacing: 12) {
+                    AvatarView(url: user.portrait.isEmpty ? nil : URL(string: user.portrait), name: user.name, size: 44, ring: true)
+                    Text(user.name).font(.subheadline.weight(.semibold))
                     Spacer()
                     if unblocking == user.id {
                         ProgressView().controlSize(.small)
                     } else {
                         Button("取消拉黑") { Task { await unblock(user) } }
-                            .font(.footnote)
-                            .buttonStyle(.borderless)
+                            .font(.footnote.weight(.medium))
+                            .buttonStyle(.bordered)
+                            .tint(OolongTheme.secondaryText)
                     }
                 }
                 .padding(.vertical, 2)
             }
             if hasMore && !isLoading {
-                Button("加载更多") { Task { await loadMore() } }
-                    .frame(maxWidth: .infinity)
+                LoadMoreButton { Task { await loadMore() } }
             }
         }
         .navigationTitle("拉黑的用户")

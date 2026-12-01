@@ -17,6 +17,10 @@ enum OolongTheme {
     static let cardRadius: CGFloat = 16
     /// Thumbnails, chips and the replies box inside a post.
     static let smallRadius: CGFloat = 10
+    /// The tinted square an icon sits in on menu rows.
+    static let iconTile: CGFloat = 28
+    /// Breathing room above and below a thread row's content.
+    static let rowPadding: CGFloat = 4
 }
 
 extension Date {

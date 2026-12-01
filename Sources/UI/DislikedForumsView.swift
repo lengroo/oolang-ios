@@ -30,10 +30,10 @@ struct DislikedForumsView: View {
                 .listRowSeparator(.hidden)
             }
             ForEach(forums) { forum in
-                HStack(spacing: 10) {
-                    AvatarView(url: forum.avatar.isEmpty ? nil : URL(string: forum.avatar), name: forum.name, size: 40)
+                HStack(spacing: 12) {
+                    AvatarView(url: forum.avatar.isEmpty ? nil : URL(string: forum.avatar), name: forum.name, size: 44, ring: true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(forum.name).font(.subheadline.weight(.medium))
+                        Text(forum.name).font(.subheadline.weight(.semibold))
                         if !forum.slogan.isEmpty {
                             Text(forum.slogan)
                                 .font(.caption2)
@@ -46,15 +46,15 @@ struct DislikedForumsView: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Button("取消屏蔽") { Task { await cancel(forum) } }
-                            .font(.footnote)
-                            .buttonStyle(.borderless)
+                            .font(.footnote.weight(.medium))
+                            .buttonStyle(.bordered)
+                            .tint(OolongTheme.secondaryText)
                     }
                 }
                 .padding(.vertical, 2)
             }
             if hasMore && !isLoading {
-                Button("加载更多") { Task { await loadMore() } }
-                    .frame(maxWidth: .infinity)
+                LoadMoreButton { Task { await loadMore() } }
             }
         }
         .navigationTitle("屏蔽的吧")

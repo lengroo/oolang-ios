@@ -66,8 +66,11 @@ struct ThreadDetailView: View {
                 }
                 if let toast {
                     Text(toast)
-                        .font(.footnote)
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(OolongTheme.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                         .padding(.horizontal, OolongTheme.padding)
                         .padding(.vertical, 6)
                 }
@@ -120,8 +123,8 @@ struct ThreadDetailView: View {
                     if isLoading {
                         LoadingRow()
                     } else {
-                        Button("加载更多楼层") { Task { await loadMore() } }
-                            .frame(maxWidth: .infinity)
+                        LoadMoreButton(label: "加载更多楼层") { Task { await loadMore() } }
+                            .padding(.horizontal, OolongTheme.padding)
                             .padding(.vertical, 16)
                     }
                 } else if !posts.isEmpty {
@@ -212,6 +215,8 @@ struct ThreadDetailView: View {
                     } label: {
                         Label("回复", systemImage: "square.and.pencil")
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(OolongTheme.accent)
                 }
             }
         }
@@ -289,9 +294,9 @@ struct ThreadDetailView: View {
                 .font(.title3.weight(.semibold))
             HStack(spacing: 8) {
                 if let author = current.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 26)
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 32, ring: true)
                     Text(author.displayName)
-                        .font(.caption.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                     if author.level > 0 {
                         TagBadge(text: "Lv.\(author.level)", tint: OolongTheme.secondaryText)
                     }
@@ -302,16 +307,17 @@ struct ThreadDetailView: View {
                 Spacer()
             }
             HStack(spacing: 14) {
-                Label(current.viewNum.abbreviated, systemImage: "eye")
-                Label(current.replyNum.abbreviated, systemImage: "bubble.right")
-                Label(current.agreeNum.abbreviated, systemImage: "hand.thumbsup")
+                StatLabel(systemName: "eye", text: current.viewNum.abbreviated)
+                StatLabel(systemName: "bubble.right", text: current.replyNum.abbreviated)
+                StatLabel(systemName: "hand.thumbsup", text: current.agreeNum.abbreviated)
             }
-            .font(.caption2)
-            .foregroundStyle(OolongTheme.secondaryText)
         }
         .padding(OolongTheme.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(OolongTheme.card)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(OolongTheme.separator).frame(height: 0.5)
+        }
     }
 
     /// Walks the pages up to the one asked for, so a long thread can be skipped into.
@@ -538,15 +544,23 @@ struct PostCell: View {
                     Image(systemName: isAgreed ? "hand.thumbsup.fill" : "hand.thumbsup")
                         .font(.footnote)
                         .foregroundStyle(isAgreed ? OolongTheme.accent : OolongTheme.secondaryText)
+                        .frame(width: 32, height: 32)
+                        .background(OolongTheme.card, in: Circle())
                 }
                 .buttonStyle(.borderless)
                 Button(action: onReply) {
-                    Image(systemName: "arrowshape.turn.up.left").font(.footnote)
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .font(.footnote)
+                        .frame(width: 32, height: 32)
+                        .background(OolongTheme.card, in: Circle())
                 }
                 .buttonStyle(.borderless)
                 if canDelete {
                     Button(role: .destructive, action: onDelete) {
-                        Image(systemName: "trash").font(.footnote)
+                        Image(systemName: "trash")
+                            .font(.footnote)
+                            .frame(width: 32, height: 32)
+                            .background(OolongTheme.card, in: Circle())
                     }
                     .buttonStyle(.borderless)
                 }

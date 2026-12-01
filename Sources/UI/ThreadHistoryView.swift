@@ -20,12 +20,12 @@ struct ThreadHistoryView: View {
                 NavigationLink {
                     ThreadDetailView(thread: entry.threadSummary, forumName: entry.forumName)
                 } label: {
-                    HStack(spacing: 10) {
-                        AvatarView(url: TiebaUser.portraitURL(entry.authorPortrait), name: entry.authorName.isEmpty ? "?" : entry.authorName, size: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title).font(.subheadline).lineLimit(2)
-                            HStack(spacing: 6) {
-                                Text(entry.forumName).font(.caption2)
+                    HStack(spacing: 12) {
+                        AvatarView(url: TiebaUser.portraitURL(entry.authorPortrait), name: entry.authorName.isEmpty ? "?" : entry.authorName, size: 40, ring: true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            HStack(spacing: 8) {
+                                ForumChip(name: entry.forumName)
                                 if !entry.authorName.isEmpty {
                                     Text(entry.authorName).font(.caption2)
                                 }

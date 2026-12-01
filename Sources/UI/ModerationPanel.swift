@@ -54,6 +54,7 @@ struct ModerationPanel: View {
                             deleteTarget = post
                         } label: {
                             HStack(spacing: 10) {
+                                AvatarView(url: post.author?.portraitURL, name: post.author?.displayName ?? "?", size: 28, ring: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(post.floor) 楼 · \(post.author?.displayName ?? "匿名")")
                                         .font(.subheadline)

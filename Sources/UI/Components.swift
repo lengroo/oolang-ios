@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// A round avatar with a fallback initial, used by every list.
+/// A round avatar with a fallback initial, used by every list. `ring` draws the hairline
+/// ring every avatar in the app carries, so call sites stop adding their own.
 struct AvatarView: View {
     let url: URL?
     let name: String
     var size: CGFloat = 36
+    var ring: Bool = false
 
     var body: some View {
         Group {
@@ -16,6 +18,11 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .overlay {
+            if ring {
+                Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5)
+            }
+        }
     }
 
     private var fallback: some View {
@@ -165,7 +172,7 @@ struct TagBadge: View {
     }
 }
 
-/// The one place a load error shows up, with a retry.
+/// The one place a load error shows up, with a retry: a soft red card, not a red slab.
 struct ErrorBanner: View {
     let message: String
     var retry: (() -> Void)?
@@ -178,9 +185,9 @@ struct ErrorBanner: View {
                 Button("重试", action: retry).font(.footnote.weight(.semibold))
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.red)
         .padding(10)
-        .background(Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, OolongTheme.padding)
     }
 }
@@ -222,5 +229,53 @@ struct EmptyHint: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)
+    }
+}
+
+/// An icon in a tinted rounded square, the way iOS settings rows mark each entry.
+/// One colour keeps the app on-brand; the tile, not a bare glyph, is what makes a
+/// menu row read as designed.
+struct MenuIcon: View {
+    let systemName: String
+    var tint: Color = OolongTheme.accent
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: OolongTheme.iconTile, height: OolongTheme.iconTile)
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+/// One count with its icon — replies, likes, views — the same everywhere a row shows
+/// numbers, so the lists stop drifting apart in size and spacing.
+struct StatLabel: View {
+    let systemName: String
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: systemName)
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
+    }
+}
+
+/// The one "load more" every list ends with: a full-width soft button instead of bare
+/// text, so the end of a list looks finished and is easy to hit.
+struct LoadMoreButton: View {
+    var label: String = "加载更多"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(OolongTheme.secondaryText)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

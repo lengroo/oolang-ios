@@ -211,9 +211,14 @@ struct PhotoViewer: View {
                 Color.black.ignoresSafeArea()
 
                 if images.isEmpty {
-                    Text("没有可查看的图片")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text("没有可查看的图片")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
                 } else {
                     LazyHStack(spacing: 0) {
                         ForEach(Array(images.enumerated()), id: \.offset) { offset, content in

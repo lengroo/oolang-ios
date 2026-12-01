@@ -59,6 +59,9 @@ struct PollView: View {
 
     private func optionRow(_ option: PollOption) -> some View {
         let share = Double(option.votes) / Double(max(poll.totalVotes, 1))
+        // The picked or chosen option sits on the accent tint, so the state reads at a
+        // glance instead of only from the small check mark.
+        let highlighted = showsResults ? picked.contains(option.id) : selected.contains(option.id)
         return Button {
             guard !showsResults else { return }
             if poll.isMulti {
@@ -84,6 +87,9 @@ struct PollView: View {
                         .lineLimit(2)
                     Spacer()
                     if showsResults {
+                        Text("\(Int(share * 100))%")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(OolongTheme.secondaryText)
                         Text("\(option.votes)")
                             .font(.caption)
                             .foregroundStyle(OolongTheme.secondaryText)
@@ -110,6 +116,8 @@ struct PollView: View {
                     .frame(height: 8)
                 }
             }
+            .padding(10)
+            .background(highlighted ? OolongTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(showsResults)

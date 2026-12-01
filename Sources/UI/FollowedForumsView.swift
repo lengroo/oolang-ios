@@ -17,7 +17,13 @@ struct FollowedForumsView: View {
                 ErrorBanner(message: errorMessage) { Task { await reload() } }
             }
             if let signMessage {
-                Text(signMessage).font(.footnote).foregroundStyle(OolongTheme.accent)
+                Text(signMessage)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(OolongTheme.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
             }
 
             if forums.isEmpty && !isLoading && errorMessage == nil {
@@ -32,28 +38,32 @@ struct FollowedForumsView: View {
                 NavigationLink {
                     ForumThreadListView(forumName: forum.name)
                 } label: {
-                    HStack(spacing: 10) {
-                        AvatarView(url: forum.avatarURL, name: forum.name, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(forum.name).font(.subheadline.weight(.medium))
+                    HStack(spacing: 12) {
+                        AvatarView(url: forum.avatarURL, name: forum.name, size: 40, ring: true)
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
+                                Text(forum.name).font(.subheadline.weight(.semibold))
                                 if forum.level > 0 {
-                                    Text("Lv.\(forum.level)")
+                                    TagBadge(text: "Lv.\(forum.level)", tint: OolongTheme.secondaryText)
                                 }
+                            }
+                            HStack(spacing: 8) {
                                 if forum.isSigned {
-                                    Label("已签", systemImage: "checkmark.seal.fill")
-                                        .foregroundStyle(OolongTheme.accent)
+                                    TagBadge(text: "已签")
                                 } else {
                                     Text("未签")
+                                        .font(.caption2)
+                                        .foregroundStyle(OolongTheme.secondaryText)
                                 }
                                 if forum.memberNum > 0 {
                                     Text("\(forum.memberNum.abbreviated) 人")
+                                        .font(.caption2)
+                                        .foregroundStyle(OolongTheme.secondaryText)
                                 }
                             }
-                            .font(.caption2)
-                            .foregroundStyle(OolongTheme.secondaryText)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
                 .task {
                     if forum.id == forums.last?.id { await loadMore() }

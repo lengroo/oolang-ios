@@ -12,6 +12,9 @@ struct ForumThreadListView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var sortType = 0
+    /// Whether the sort order has been taken from the forum's own pick (or the global
+    /// default) yet, so the first page already comes in the picked order.
+    @State private var sortApplied = false
     @State private var viewerRequest: ViewerRequest?
     @ObservedObject private var settings = SettingsStore.shared
     /// The like and open actions for this list's rows.
@@ -85,8 +88,7 @@ struct ForumThreadListView: View {
                     if isLoading {
                         LoadingRow()
                     } else {
-                        Button("加载更多") { Task { await loadMore() } }
-                            .frame(maxWidth: .infinity)
+                        LoadMoreButton { Task { await loadMore() } }
                     }
                 }
             }
@@ -123,7 +125,13 @@ struct ForumThreadListView: View {
             }
         }
         .refreshable { await reload() }
-        .task { await reload() }
+        .task {
+            if !sortApplied {
+                sortType = ForumSortStore.sortType(for: forumName, default: settings.defaultSortType)
+                sortApplied = true
+            }
+            await reload()
+        }
         .navigationDestination(isPresented: rowActions.isThreadPresented) {
             if let thread = rowActions.selectedThread {
                 ThreadDetailView(thread: thread, forumName: forumName)
@@ -162,6 +170,7 @@ struct ForumThreadListView: View {
             }
         }
         .onChange(of: sortType) { _ in
+            ForumSortStore.save(sortType, for: forumName)
             Task { await reload() }
         }
     }
@@ -316,9 +325,8 @@ struct ForumHeaderView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            AvatarView(url: forum.avatarURL, name: forum.name, size: 52)
-                .overlay(Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5))
-            VStack(alignment: .leading, spacing: 4) {
+            AvatarView(url: forum.avatarURL, name: forum.name, size: 56, ring: true)
+            VStack(alignment: .leading, spacing: 5) {
                 Text(forum.name).font(.title3.weight(.semibold))
                 if !forum.slogan.isEmpty {
                     Text(forum.slogan)
@@ -326,15 +334,13 @@ struct ForumHeaderView: View {
                         .foregroundStyle(OolongTheme.secondaryText)
                         .lineLimit(2)
                 }
-                HStack(spacing: 10) {
-                    Text("关注 \(forum.memberNum.abbreviated)")
-                    Text("帖子 \(forum.postNum.abbreviated)")
+                HStack(spacing: 12) {
+                    StatLabel(systemName: "person.2", text: "\(forum.memberNum.abbreviated) 关注")
+                    StatLabel(systemName: "text.bubble", text: "\(forum.postNum.abbreviated) 帖子")
                     if forum.userLevel > 0 {
-                        Text("等级 \(forum.userLevel)")
+                        StatLabel(systemName: "star", text: "等级 \(forum.userLevel)")
                     }
                 }
-                .font(.caption2)
-                .foregroundStyle(OolongTheme.secondaryText)
             }
             Spacer()
             if let onToggleFollow {
@@ -374,9 +380,9 @@ struct ThreadRowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if let author = thread.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 26)
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 24, ring: true)
                     Text(author.displayName)
-                        .font(.caption.weight(.medium))
+                        .font(.caption.weight(.semibold))
                     Text(thread.createdDate.relativeDescription)
                         .font(.caption2)
                         .foregroundStyle(OolongTheme.secondaryText)
@@ -407,34 +413,33 @@ struct ThreadRowView: View {
             // list, the comment button opens it. Both are padded to a tappable
             // height with room above, so a tap aimed here cannot land on the
             // picture grid right above it and open the viewer instead.
-            HStack(spacing: 16) {
+            HStack(spacing: 18) {
                 if thread.video != nil {
                     Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
-                        .labelStyle(.titleAndIcon)
                         .font(.caption2)
                         .foregroundStyle(OolongTheme.accent)
+                        .padding(.vertical, 6)
                 }
                 Button(action: { onOpenThread?() }) {
-                    Label(thread.replyNum.abbreviated, systemImage: "bubble.right")
+                    StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Button(action: { onAgree?() }) {
                     Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.caption2)
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(isLiked ? OolongTheme.accent : OolongTheme.secondaryText)
                 Spacer()
-                Label(thread.viewNum.abbreviated, systemImage: "eye")
+                StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
                     .padding(.vertical, 6)
             }
-            .font(.caption2)
-            .foregroundStyle(OolongTheme.secondaryText)
             .padding(.top, 2)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, OolongTheme.rowPadding)
     }
 }

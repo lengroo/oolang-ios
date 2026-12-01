@@ -23,8 +23,8 @@ struct TopicDetailView: View {
             Section {
                 HStack(spacing: 12) {
                     PhotoImage(url: shown.pictureURL)
-                        .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: OolongTheme.cardRadius, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(shown.name).font(.headline)
                         if !shown.description.isEmpty {
@@ -34,9 +34,7 @@ struct TopicDetailView: View {
                                 .lineLimit(3)
                         }
                         if shown.discussCount > 0 {
-                            Text("\(shown.discussCount.abbreviated) 讨论")
-                                .font(.caption2)
-                                .foregroundStyle(OolongTheme.secondaryText)
+                            StatLabel(systemName: "bubble.left.and.bubble.right", text: "\(shown.discussCount.abbreviated) 讨论")
                         }
                     }
                 }
@@ -57,9 +55,9 @@ struct TopicDetailView: View {
                         NavigationLink {
                             ForumThreadListView(forumName: forum.name)
                         } label: {
-                            HStack(spacing: 10) {
-                                AvatarView(url: forum.avatarURL, name: forum.name, size: 34)
-                                Text(forum.name).font(.subheadline.weight(.medium))
+                            HStack(spacing: 12) {
+                                AvatarView(url: forum.avatarURL, name: forum.name, size: 40, ring: true)
+                                Text(forum.name).font(.subheadline.weight(.semibold))
                                 Spacer()
                                 if forum.memberNum > 0 {
                                     Text("\(forum.memberNum.abbreviated) 人")
@@ -67,6 +65,7 @@ struct TopicDetailView: View {
                                         .foregroundStyle(OolongTheme.secondaryText)
                                 }
                             }
+                            .padding(.vertical, 2)
                         }
                     }
                 }
@@ -105,8 +104,7 @@ struct TopicDetailView: View {
                     }
                 }
                 if hasMore && !threads.isEmpty && !isLoading {
-                    Button("加载更多") { Task { await loadMore() } }
-                        .frame(maxWidth: .infinity)
+                    LoadMoreButton { Task { await loadMore() } }
                 }
             }
         }

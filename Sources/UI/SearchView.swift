@@ -45,12 +45,17 @@ struct SearchView: View {
                                 .buttonStyle(.borderless)
                         }
                     }
+                    .padding(.vertical, 4)
                 }
+                .listRowBackground(OolongTheme.card)
 
                 if submitted == nil && !history.isEmpty {
                     Section {
                         ForEach(history, id: \.self) { word in
-                            HStack {
+                            HStack(spacing: 10) {
+                                Image(systemName: "clock")
+                                    .font(.caption)
+                                    .foregroundStyle(OolongTheme.secondaryText)
                                 Button(word) { submit(word) }
                                     .buttonStyle(.plain)
                                 Spacer()
@@ -82,8 +87,17 @@ struct SearchView: View {
                 if !suggestions.isEmpty && submitted == nil {
                     Section("联想") {
                         ForEach(suggestions, id: \.self) { word in
-                            Button(word) { submit(word) }
-                                .buttonStyle(.plain)
+                            Button {
+                                submit(word)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.caption)
+                                        .foregroundStyle(OolongTheme.secondaryText)
+                                    Text(word)
+                                }
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -165,10 +179,10 @@ struct SearchView: View {
                 NavigationLink {
                     ForumThreadListView(forumName: forum.name)
                 } label: {
-                    HStack(spacing: 10) {
-                        AvatarView(url: forum.avatarURL, name: forum.displayName, size: 40)
+                    HStack(spacing: 12) {
+                        AvatarView(url: forum.avatarURL, name: forum.displayName, size: 44, ring: true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(forum.displayName).font(.subheadline.weight(.medium))
+                            Text(forum.displayName).font(.subheadline.weight(.semibold))
                             if !forum.slogan.isEmpty {
                                 Text(forum.slogan)
                                     .font(.caption2)
@@ -182,6 +196,7 @@ struct SearchView: View {
                             }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
             }
 
@@ -196,10 +211,10 @@ struct SearchView: View {
                 NavigationLink {
                     UserProfileView(uid: user.id)
                 } label: {
-                    HStack(spacing: 10) {
-                        AvatarView(url: user.portraitURL, name: user.displayName, size: 40)
+                    HStack(spacing: 12) {
+                        AvatarView(url: user.portraitURL, name: user.displayName, size: 44, ring: true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(user.displayName).font(.subheadline.weight(.medium))
+                            Text(user.displayName).font(.subheadline.weight(.semibold))
                             if !user.intro.isEmpty {
                                 Text(user.intro)
                                     .font(.caption2)
@@ -208,6 +223,7 @@ struct SearchView: View {
                             }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
             }
         }
@@ -220,13 +236,13 @@ struct SearchView: View {
                 .lineLimit(2)
             if !item.content.isEmpty {
                 Text(item.content)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(OolongTheme.secondaryText)
                     .lineLimit(2)
             }
             HStack(spacing: 8) {
                 if !item.forumName.isEmpty {
-                    Text(item.forumName)
+                    ForumChip(name: item.forumName)
                 }
                 Text(item.authorName)
                 if item.replyNum > 0 {
@@ -238,7 +254,7 @@ struct SearchView: View {
             .font(.caption2)
             .foregroundStyle(OolongTheme.secondaryText)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -247,8 +263,7 @@ struct SearchView: View {
             if isLoading {
                 LoadingRow()
             } else {
-                Button("加载更多") { Task { await search(reset: false) } }
-                    .frame(maxWidth: .infinity)
+                LoadMoreButton { Task { await search(reset: false) } }
             }
         }
     }
