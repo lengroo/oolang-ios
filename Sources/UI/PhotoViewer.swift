@@ -143,11 +143,17 @@ struct PhotoImage: View {
 
 /// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
 /// long pictures scroll as a whole, and the current one saves to the photo library.
-/// Close with the × button: the old pull-down-to-dismiss drag covered the whole viewer and
-/// stole the horizontal swipe from the pager, so it is gone.
+/// Close with the × button.
+///
+/// The pager is a hand-rolled horizontal strip, not TabView(.page): the TabView's pages
+/// stayed black on the first presentation (the viewer opened empty and only later opens
+/// showed pictures), so paging is now an explicit drag on this view and every page is a
+/// plain view in the strip. While a picture is zoomed the drag pans it instead of paging.
 struct PhotoViewer: View {
     let images: [RichContent]
     @State private var index: Int
+    @State private var dragX: CGFloat = 0
+    @State private var zoomed = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var notice: String?
@@ -163,37 +169,78 @@ struct PhotoViewer: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { proxy in
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            TabView(selection: $index) {
-                ForEach(Array(images.enumerated()), id: \.offset) { offset, content in
-                    PhotoPage(content: content)
-                        .tag(offset)
+                if images.isEmpty {
+                    Text("没有可查看的图片")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                } else {
+                    LazyHStack(spacing: 0) {
+                        ForEach(Array(images.enumerated()), id: \.offset) { offset, content in
+                            PhotoPage(content: content, zoomed: $zoomed)
+                                .frame(width: proxy.size.width, height: proxy.size.height)
+                        }
+                    }
+                    .offset(x: -CGFloat(index) * proxy.size.width + dragX)
+                    .ignoresSafeArea()
+                }
+
+                VStack {
+                    topBar
+                    Spacer()
+                    bottomBar
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
+            .simultaneousGesture(pageDrag(width: proxy.size.width))
+            .overlay(alignment: .center) {
+                if let notice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.black.opacity(0.7), in: Capsule())
+                        .transition(.opacity)
+                }
+            }
+            .statusBarHidden()
+            .onChange(of: index) { _ in
+                zoomed = false
+                notice = nil
+            }
+        }
+        .ignoresSafeArea()
+    }
 
-            VStack {
-                topBar
-                Spacer()
-                bottomBar
+    /// The swipe between pictures: a horizontal drag follows the finger and, on release,
+    /// settles on the next or previous picture (or snaps back). Vertical drags are left
+    /// alone, so a long picture still scrolls; while zoomed the drag pans the picture.
+    private func pageDrag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard !zoomed, images.count > 1 else { return }
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                let atStart = index == 0 && value.translation.width > 0
+                let atEnd = index == images.count - 1 && value.translation.width < 0
+                dragX = (atStart || atEnd) ? value.translation.width * 0.4 : value.translation.width
             }
-        }
-        .overlay(alignment: .center) {
-            if let notice {
-                Text(notice)
-                    .font(.footnote)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.black.opacity(0.7), in: Capsule())
-                    .transition(.opacity)
+            .onEnded { value in
+                guard !zoomed, images.count > 1 else { return }
+                let predicted = value.predictedEndTranslation.width
+                var next = index
+                if value.translation.width < -80 || predicted < -width * 0.4 {
+                    next = min(index + 1, images.count - 1)
+                } else if value.translation.width > 80 || predicted > width * 0.4 {
+                    next = max(index - 1, 0)
+                }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    index = next
+                    dragX = 0
+                }
             }
-        }
-        .statusBarHidden()
-        .onChange(of: index) { _ in notice = nil }
     }
 
     private var topBar: some View {
@@ -292,6 +339,7 @@ struct PhotoViewer: View {
 /// One page of the viewer: a long picture scrolls, anything else zooms.
 struct PhotoPage: View {
     let content: RichContent
+    @Binding var zoomed: Bool
 
     private var isLong: Bool {
         guard content.width > 0, content.height > 0 else { return false }
@@ -307,7 +355,7 @@ struct PhotoPage: View {
                         .frame(maxWidth: .infinity)
                 }
             } else {
-                ZoomableImage(url: content.imageURL)
+                ZoomableImage(url: content.imageURL, zoomed: $zoomed)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -317,6 +365,7 @@ struct PhotoPage: View {
 /// A picture that zooms: pinch, and double-tap to go between fit and 2.5×.
 struct ZoomableImage: View {
     let url: URL?
+    @Binding var zoomed: Bool
 
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
@@ -331,6 +380,7 @@ struct ZoomableImage: View {
                 page
             }
         }
+        .onChange(of: scale) { value in zoomed = value > 1.01 }
     }
 
     /// The picture, zoom and double-tap. The pan drag is NOT attached here: body adds it only
