@@ -95,12 +95,7 @@ struct ExploreView: View {
                                     viewerRequest = ViewerRequest(
                                         images: thread.previewImages,
                                         startIndex: index,
-                                        loadMore: settings.viewerLoadsReplyImages ? { [thread] in
-                                            let page = try? await OolongAPI.shared.threadPage(
-                                                threadId: thread.id, forumId: thread.forumId, page: 1
-                                            )
-                                            return page?.posts.flatMap { $0.images } ?? []
-                                        } : nil
+                                        loadMore: replyImagesLoader(for: thread)
                                     )
                                 },
                                 isLiked: rowActions.isLiked(thread),
@@ -158,6 +153,19 @@ struct ExploreView: View {
             .fullScreenCover(item: $viewerRequest) { request in
                 PhotoViewer(images: request.images, startIndex: request.startIndex, loadMore: request.loadMore)
             }
+        }
+    }
+
+    /// The replies' pictures for the viewer to append after the opening post's pictures, or
+    /// nil when the setting is off. Kept out of the row so the compiler does not have to
+    /// type-check the closure inside the list body.
+    private func replyImagesLoader(for thread: ThreadSummary) -> (() async -> [RichContent])? {
+        guard settings.viewerLoadsReplyImages else { return nil }
+        return { [thread] in
+            let page = try? await OolongAPI.shared.threadPage(
+                threadId: thread.id, forumId: thread.forumId, page: 1
+            )
+            return page?.posts.flatMap { $0.images } ?? []
         }
     }
 
