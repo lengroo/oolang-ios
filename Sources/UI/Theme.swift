@@ -4,9 +4,13 @@ import SwiftUI
 /// The port's colours and metrics. Oolong's own designsystem is Material 3 with a lime accent;
 /// this keeps the accent and the flat cards, in SwiftUI's idiom.
 enum OolongTheme {
-    static let accent = Color(red: 0.44, green: 0.60, blue: 0.13)
+    /// The accent follows the choice in Settings (AccentPalette.current), so every
+    /// place that reads this updates the moment the choice changes. It used to be a
+    /// fixed lime constant here, which is why switching the accent only moved the
+    /// system tint (tab bar, toggles) and left every custom-coloured element lime.
+    static var accent: Color { AccentPalette.current }
     /// The accent at pill strength: chips, badges and the empty-state icon sit on this.
-    static let accentSoft = Color(red: 0.44, green: 0.60, blue: 0.13).opacity(0.12)
+    static var accentSoft: Color { AccentPalette.current.opacity(0.12) }
     static let background = Color(uiColor: .systemBackground)
     static let card = Color(uiColor: .secondarySystemBackground)
     static let separator = Color(uiColor: .separator)

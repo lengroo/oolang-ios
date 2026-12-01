@@ -159,9 +159,11 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 }
 
-/// Reads the chosen accent, falling back to the app's own green.
+/// Reads the chosen accent, falling back to the app's own green. The fallback is the
+/// choice itself, not OolongTheme.accent: that one reads this value, so pointing back
+/// at it would recurse forever.
 enum AccentPalette {
     static var current: Color {
-        AccentChoice(rawValue: SettingsStore.shared.accentName)?.color ?? OolongTheme.accent
+        AccentChoice(rawValue: SettingsStore.shared.accentName)?.color ?? AccentChoice.oolong.color
     }
 }
