@@ -116,30 +116,33 @@ struct PreviewImageGrid: View {
                 spacing: 6
             ) {
                 ForEach(shown.indices, id: \.self) { index in
-                    // A plain tap area, not a Button: the cell is exactly this square
-                    // and only a tap inside it opens the viewer. The Button version
-                    // let its label's unbounded frame reach past the visible picture,
-                    // so a tap aimed at the title above it opened the viewer instead
-                    // of the thread; taps outside the square fall through to the
-                    // row's NavigationLink and open the thread.
-                    ZStack {
-                        PhotoImage(url: shown[index].imageURL)
-                            .aspectRatio(1, contentMode: .fill)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                        if index == 2, images.count > 3 {
-                            Color.black.opacity(0.45)
-                            Text("+\(images.count - 3)")
-                                .font(.headline)
-                                .foregroundStyle(.white)
+                    // A Button, not a bare tap area: the cell sits inside the row's
+                    // NavigationLink, and only a Button swallows the tap — onTapGesture
+                    // lets the link fire too, so the tap both opened the viewer and
+                    // pushed the thread and the viewer never came up right. The label
+                    // is exactly this square (the frame below pins it), so the hit area
+                    // stays inside the picture and taps on the title above it still
+                    // fall through to the link and open the thread.
+                    Button {
+                        onOpen?(index)
+                    } label: {
+                        ZStack {
+                            PhotoImage(url: shown[index].imageURL)
+                                .aspectRatio(1, contentMode: .fill)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                            if index == 2, images.count > 3 {
+                                Color.black.opacity(0.45)
+                                Text("+\(images.count - 3)")
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                            }
                         }
+                        .frame(maxWidth: .infinity)
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                     }
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(1, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
-                    .contentShape(Rectangle())
-                    .onTapGesture { onOpen?(index) }
-                    .accessibilityAddTraits(.isButton)
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.top, 2)
