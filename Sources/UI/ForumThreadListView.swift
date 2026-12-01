@@ -79,34 +79,7 @@ struct ForumThreadListView: View {
                     .listRowSeparator(.hidden)
                 }
                 ForEach(threads) { thread in
-                    NavigationLink {
-                        ThreadDetailView(thread: thread, forumName: forumName)
-                    } label: {
-                        ThreadRowView(
-                            thread: thread,
-                            onOpenImage: { index in
-                                viewerRequest = ViewerRequest(
-                                    images: thread.previewImages,
-                                    startIndex: index,
-                                    threadId: thread.id,
-                                    forumId: thread.forumId,
-                                    loadReplies: settings.viewerLoadsReplyImages
-                                )
-                            },
-                            isLiked: rowActions.isLiked(thread),
-                            onAgree: {
-                                Task {
-                                    if let message = await rowActions.agree(thread, account: account) {
-                                        errorMessage = message
-                                    }
-                                }
-                            },
-                            onOpenThread: { rowActions.selectedThread = thread }
-                        )
-                    }
-                    .task {
-                        if thread.id == threads.last?.id { await loadMore() }
-                    }
+                    threadRow(thread)
                 }
                 if hasMore && !threads.isEmpty {
                     if isLoading {
@@ -243,6 +216,41 @@ struct ForumThreadListView: View {
             ruleText = try await ProtobufAPI.shared.forumRule(forumId: id)
         } catch {
             ruleError = error.localizedDescription
+        }
+    }
+
+    /// One thread row, kept out of `body` so the list stays cheap for the compiler to
+    /// type-check: the row (link + like/comment actions) is the biggest single
+    /// expression in this view, and the compiler gives up on the whole body when it
+    /// has to solve it inline with everything else.
+    private func threadRow(_ thread: ThreadSummary) -> some View {
+        NavigationLink {
+            ThreadDetailView(thread: thread, forumName: forumName)
+        } label: {
+            ThreadRowView(
+                thread: thread,
+                onOpenImage: { index in
+                    viewerRequest = ViewerRequest(
+                        images: thread.previewImages,
+                        startIndex: index,
+                        threadId: thread.id,
+                        forumId: thread.forumId,
+                        loadReplies: settings.viewerLoadsReplyImages
+                    )
+                },
+                isLiked: rowActions.isLiked(thread),
+                onAgree: {
+                    Task {
+                        if let message = await rowActions.agree(thread, account: account) {
+                            errorMessage = message
+                        }
+                    }
+                },
+                onOpenThread: { rowActions.selectedThread = thread }
+            )
+        }
+        .task {
+            if thread.id == threads.last?.id { await loadMore() }
         }
     }
 

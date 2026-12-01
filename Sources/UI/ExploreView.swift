@@ -57,28 +57,7 @@ struct ExploreView: View {
                         EmptyHint(title: "还没有话题", systemImage: "bubble.left.and.bubble.right", detail: "下拉刷新试试")
                     }
                     ForEach(topics) { topic in
-                        NavigationLink {
-                            TopicDetailView(topic: topic)
-                        } label: {
-                            HStack(spacing: 10) {
-                                PhotoImage(url: topic.pictureURL)
-                                    .frame(width: 48, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(topic.name).font(.subheadline.weight(.medium))
-                                    if !topic.description.isEmpty {
-                                        Text(topic.description)
-                                            .font(.caption)
-                                            .foregroundStyle(OolongTheme.secondaryText)
-                                            .lineLimit(2)
-                                    }
-                                    Text("\(topic.discussCount.abbreviated) 讨论")
-                                        .font(.caption2)
-                                        .foregroundStyle(OolongTheme.secondaryText)
-                                }
-                            }
-                        }
+                        topicRow(topic)
                     }
                 } else {
                     if threads.isEmpty && isLoading { LoadingRow() }
@@ -86,46 +65,7 @@ struct ExploreView: View {
                         EmptyHint(title: "这里还没有内容", systemImage: "tray", detail: "下拉刷新试试")
                     }
                     ForEach(threads) { thread in
-                        NavigationLink {
-                            ThreadDetailView(thread: thread, forumName: thread.forumName)
-                        } label: {
-                            ExploreRow(
-                                thread: thread,
-                                onOpenImage: { index in
-                                    viewerRequest = ViewerRequest(
-                                        images: thread.previewImages,
-                                        startIndex: index,
-                                        threadId: thread.id,
-                                        forumId: thread.forumId,
-                                        loadReplies: settings.viewerLoadsReplyImages
-                                    )
-                                },
-                                isLiked: rowActions.isLiked(thread),
-                                onAgree: {
-                                    Task {
-                                        if let message = await rowActions.agree(thread, account: account) {
-                                            errorMessage = message
-                                        }
-                                    }
-                                },
-                                onOpenThread: { rowActions.selectedThread = thread }
-                            )
-                        }
-                        .task {
-                            if thread.id == threads.last?.id { await loadMore() }
-                        }
-                        .contextMenu {
-                            if tab == .recommend {
-                                if !thread.dislikeOptions.isEmpty {
-                                    ForEach(thread.dislikeOptions, id: \.id) { option in
-                                        Button(option.reason) { Task { await dislike(thread, reasonId: option.id, extra: option.extra) } }
-                                    }
-                                } else {
-                                    Button("不感兴趣") { Task { await dislike(thread, reasonId: 1, extra: "") } }
-                                    Button("屏蔽这个吧") { Task { await dislike(thread, reasonId: 7, extra: "fid") } }
-                                }
-                            }
-                        }
+                        threadRow(thread)
                     }
                     if !threads.isEmpty && !isLoading && hasMore {
                         Button("加载更多") { Task { await loadMore() } }
@@ -154,6 +94,79 @@ struct ExploreView: View {
             }
             .fullScreenCover(item: $viewerRequest) { request in
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies)
+            }
+        }
+    }
+
+    /// One thread row, kept out of `body` so the list stays cheap for the compiler to
+    /// type-check: the row (link + like/comment actions + dislike menu) is the biggest
+    /// single expression in this view, and the compiler gives up on the whole body
+    /// when it has to solve it inline with everything else.
+    private func threadRow(_ thread: ThreadSummary) -> some View {
+        NavigationLink {
+            ThreadDetailView(thread: thread, forumName: thread.forumName)
+        } label: {
+            ExploreRow(
+                thread: thread,
+                onOpenImage: { index in
+                    viewerRequest = ViewerRequest(
+                        images: thread.previewImages,
+                        startIndex: index,
+                        threadId: thread.id,
+                        forumId: thread.forumId,
+                        loadReplies: settings.viewerLoadsReplyImages
+                    )
+                },
+                isLiked: rowActions.isLiked(thread),
+                onAgree: {
+                    Task {
+                        if let message = await rowActions.agree(thread, account: account) {
+                            errorMessage = message
+                        }
+                    }
+                },
+                onOpenThread: { rowActions.selectedThread = thread }
+            )
+        }
+        .task {
+            if thread.id == threads.last?.id { await loadMore() }
+        }
+        .contextMenu {
+            if tab == .recommend {
+                if !thread.dislikeOptions.isEmpty {
+                    ForEach(thread.dislikeOptions, id: \.id) { option in
+                        Button(option.reason) { Task { await dislike(thread, reasonId: option.id, extra: option.extra) } }
+                    }
+                } else {
+                    Button("不感兴趣") { Task { await dislike(thread, reasonId: 1, extra: "") } }
+                    Button("屏蔽这个吧") { Task { await dislike(thread, reasonId: 7, extra: "fid") } }
+                }
+            }
+        }
+    }
+
+    /// One hot-topic row, kept out of `body` for the same reason as `threadRow`.
+    private func topicRow(_ topic: HotTopic) -> some View {
+        NavigationLink {
+            TopicDetailView(topic: topic)
+        } label: {
+            HStack(spacing: 10) {
+                PhotoImage(url: topic.pictureURL)
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(topic.name).font(.subheadline.weight(.medium))
+                    if !topic.description.isEmpty {
+                        Text(topic.description)
+                            .font(.caption)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                            .lineLimit(2)
+                    }
+                    Text("\(topic.discussCount.abbreviated) 讨论")
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
             }
         }
     }
