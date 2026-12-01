@@ -154,9 +154,19 @@ struct ViewerRequest: Identifiable {
     /// once it opens and appends the replies' pictures after the ones it started with.
     /// Plain ids and a flag — not a closure — so the rows that build this request stay
     /// cheap for the compiler to type-check.
-    let threadId: Int64 = 0
-    let forumId: Int64 = 0
-    let loadReplies: Bool = false
+    let threadId: Int64
+    let forumId: Int64
+    let loadReplies: Bool
+
+    /// Explicit initializer: the memberwise one is not relied on, so every call site
+    /// resolves to exactly this signature.
+    init(images: [RichContent], startIndex: Int, threadId: Int64 = 0, forumId: Int64 = 0, loadReplies: Bool = false) {
+        self.images = images
+        self.startIndex = startIndex
+        self.threadId = threadId
+        self.forumId = forumId
+        self.loadReplies = loadReplies
+    }
 }
 
 /// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
