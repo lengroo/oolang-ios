@@ -68,6 +68,10 @@ final class CacheStore {
             }
             sqlite3_bind_double(statement, 3, Date().timeIntervalSince1970)
             sqlite3_step(statement)
+            // The cache had no ceiling: every page ever read stayed on disk. Keep the newest
+            // 300 pages and drop anything older than a week — older than that is stale anyway.
+            self.execute("DELETE FROM page WHERE key NOT IN (SELECT key FROM page ORDER BY written DESC LIMIT 300);")
+            self.execute("DELETE FROM page WHERE written < \(Date().timeIntervalSince1970 - 7 * 24 * 3600);")
         }
     }
 

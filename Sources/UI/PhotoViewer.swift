@@ -4,13 +4,22 @@ import UIKit
 
 /// Loads a picture once and keeps it, so a list thumbnail and the viewer that opens from it share
 /// one download instead of fetching the same bytes twice.
-final class RemoteImageCache {
+final class RemoteImageCache: NSObject {
     static let shared = RemoteImageCache()
 
     private let cache = NSCache<NSURL, UIImage>()
 
     private init() {
+        // A count limit alone does not bound memory: 200 large pictures is hundreds of
+        // megabytes. Cost each picture at 4 bytes a pixel and cap the total, and drop the
+        // whole cache when the system says memory is short, before it kills the app.
         cache.countLimit = 200
+        cache.totalCostLimit = 150 * 1024 * 1024
+        NotificationCenter.default.addObserver(self, selector: #selector(clearOnMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+    }
+
+    @objc private func clearOnMemoryWarning() {
+        removeAll()
     }
 
     func image(for url: URL) -> UIImage? {
@@ -18,7 +27,10 @@ final class RemoteImageCache {
     }
 
     func store(_ image: UIImage, for url: URL) {
-        cache.setObject(image, forKey: url as NSURL)
+        // Pixel dimensions, not points: a retina picture holds scale squared times the memory.
+        let width = image.cgImage?.width ?? Int(image.size.width * image.scale)
+        let height = image.cgImage?.height ?? Int(image.size.height * image.scale)
+        cache.setObject(image, forKey: url as NSURL, cost: max(1, width * height) * 4)
     }
 
     func removeAll() {

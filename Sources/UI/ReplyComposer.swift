@@ -17,6 +17,9 @@ struct ReplyComposer: View {
     @State private var showEmoticons = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var uploading = false
+    /// The captcha the server asked for, and the answer it gave back once passed.
+    @State private var captcha: CaptchaChallenge?
+    @State private var captchaAnswer: CaptchaAnswer?
 
     init(threadId: Int64, forumId: Int64, forumName: String, replyTo: PostModel?) {
         self.threadId = threadId
@@ -106,6 +109,15 @@ struct ReplyComposer: View {
                     .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                 }
             }
+            .sheet(item: $captcha) { challenge in
+                CaptchaView(challenge: challenge) { vcode in
+                    captchaAnswer = CaptchaAnswer(vcode: vcode, vcodeMd5: challenge.vcodeMd5, vcodeType: challenge.vcodeType)
+                    captcha = nil
+                    Task { await send() }
+                } onCancel: {
+                    captcha = nil
+                }
+            }
         }
     }
 
@@ -148,9 +160,17 @@ struct ReplyComposer: View {
                 content: text,
                 replyToPostId: replyTo?.id,
                 replyToUserId: replyTo?.author?.id,
-                posterName: account.user?.displayName ?? ""
+                posterName: account.user?.displayName ?? "",
+                vcode: captchaAnswer?.vcode,
+                vcodeMd5: captchaAnswer?.vcodeMd5,
+                vcodeType: captchaAnswer?.vcodeType
             )
+            captchaAnswer = nil
             dismiss()
+        } catch let error as CaptchaRequired {
+            // The post waits on the verification; the answer retries it from the sheet.
+            captchaAnswer = nil
+            captcha = error.challenge
         } catch {
             errorMessage = error.localizedDescription
         }

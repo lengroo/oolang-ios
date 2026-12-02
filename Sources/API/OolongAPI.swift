@@ -241,7 +241,10 @@ final class OolongAPI {
         replyToUserId: Int64? = nil,
         subPostId: Int64? = nil,
         posterName: String = "",
-        tbs: String? = nil
+        tbs: String? = nil,
+        vcode: String? = nil,
+        vcodeMd5: String? = nil,
+        vcodeType: String? = nil
     ) async throws -> AddPostResult {
         guard let session = params.session else { throw TiebaClientError.notLoggedIn }
         let postId = replyToPostId.map { String($0) }
@@ -275,6 +278,11 @@ final class OolongAPI {
         data.string(55, postId == nil && subId == nil ? "13" : (subId == nil ? "0" : ""))
         data.string(58, posterName)
         data.string(60, "0")
+        // The answer to a captcha the server asked for: vcode 13, vcode_md5 14,
+        // vcode_type 15, sent back with the retried request.
+        if let vcode { data.string(13, vcode) }
+        if let vcodeMd5 { data.string(14, vcodeMd5) }
+        if let vcodeType { data.string(15, vcodeType) }
         data.int32(64, 0)
         data.int32(67, 0)
         data.string(16, "12")
@@ -284,7 +292,34 @@ final class OolongAPI {
 
         let fields = FormSignature.signedParams(params.form(.proto), withSig: false)
         let bytes = try await client.postProtobuf(.proto, path: "c/c/post/add?cmd=309731&format=protobuf", message: request.data, fields: fields)
-        return PbDecode.addPost(bytes)
+        let result = PbDecode.addPost(bytes)
+        if let captcha = result.captcha {
+            throw CaptchaRequired(challenge: captcha)
+        }
+        return result
+    }
+
+    /// A new thread: c/c/thread/add, the form endpoint that takes a title. The protobuf
+    /// addPost has no title field, and upstream has no new-thread UI at all, so this is
+    /// the port's own addition — the endpoint and fields are the client's thread-add call
+    /// (BDUSS, kw, fid, title, content, tbs), and checkJson already throws on a
+    /// non-zero error_code. Returns the new thread's id.
+    func addThread(forumId: Int64, forumName: String, title: String, content: String, tbs: String? = nil) async throws -> Int64 {
+        guard params.session != nil else { throw TiebaClientError.notLoggedIn }
+        var business: [(String, String)] = [
+            ("fid", String(forumId)),
+            ("kw", forumName),
+            ("title", title),
+            ("content", content),
+        ]
+        if let tbs { business.append(("tbs", tbs)) }
+        let data = try await client.postForm(.form, path: "c/c/thread/add", params: business, includeTbs: tbs == nil, withSig: true)
+        let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let inner = object["data"] as? [String: Any] ?? [:]
+        if let text = inner["tid"] as? String, let id = Int64(text) { return id }
+        if let id = inner["tid"] as? Int64 { return id }
+        if let number = inner["tid"] as? NSNumber { return number.int64Value }
+        throw TiebaClientError.unreadable("发帖成功了，但没拿到新帖的编号")
     }
 
     // MARK: - 图片上传 c/s/uploadPicture

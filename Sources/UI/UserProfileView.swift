@@ -17,6 +17,7 @@ struct UserProfileView: View {
     @State private var isBlocked = false
     @State private var blocking = false
     @State private var likedForums: [ForumSummary] = []
+    @State private var likedForumsError = false
 
     init(uid: Int64) {
         self.uid = uid
@@ -75,6 +76,12 @@ struct UserProfileView: View {
                     }
                 }
 
+                if likedForums.isEmpty && likedForumsError {
+                    Section("关注的吧") {
+                        Button("加载失败，点按重试") { Task { await reload() } }
+                            .foregroundStyle(OolongTheme.accent)
+                    }
+                }
                 if !likedForums.isEmpty {
                     Section("关注的吧") {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -183,7 +190,14 @@ struct UserProfileView: View {
         do {
             profile = try await ProtobufAPI.shared.userProfile(uid: uid)
             isFollowing = profile?.isFriend ?? false
-            likedForums = (try? await ProtobufAPI.shared.likedForums(uid: uid, page: 1)) ?? []
+            do {
+                likedForums = try await ProtobufAPI.shared.likedForums(uid: uid, page: 1)
+                likedForumsError = false
+            } catch {
+                // The list keeps its last good value; the section below offers a retry
+                // instead of silently showing nothing.
+                likedForumsError = true
+            }
             await loadBlockState()
             errorMessage = nil
         } catch {

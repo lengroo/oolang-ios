@@ -31,6 +31,8 @@ struct ThreadDetailView: View {
     @State private var playingVideo: TiebaVideo?
     @State private var showModeration = false
     @State private var isFollowing = false
+    /// The follow check failed, so the button cannot know which way it goes yet.
+    @State private var followError = false
     @State private var showJump = false
     @State private var jumpText = ""
     @State private var following = false
@@ -95,7 +97,7 @@ struct ThreadDetailView: View {
                             // loaded so far, not just this post's, as the thread's
                             // own picture page does.
                             let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
-                            viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index)
+                            viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index, threadId: current.id, forumId: forumId, loadReplies: settings.viewerLoadsReplyImages, loadSubReplies: settings.viewerLoadsSubReplyImages)
                         },
                         onOpenSubImage: { images, index in
                             viewerRequest = ViewerRequest(images: images, startIndex: index)
@@ -172,11 +174,15 @@ struct ThreadDetailView: View {
                     }
                     Divider()
                     Button {
-                        Task { await toggleFollow() }
+                        if followError {
+                            Task { await loadFollowState() }
+                        } else {
+                            Task { await toggleFollow() }
+                        }
                     } label: {
                         Label(
-                            isFollowing ? "取消关注本吧" : "关注本吧",
-                            systemImage: isFollowing ? "heart.slash" : "heart"
+                            followError ? "关注状态未知，点按重试" : (isFollowing ? "取消关注本吧" : "关注本吧"),
+                            systemImage: followError ? "exclamationmark.circle" : (isFollowing ? "heart.slash" : "heart")
                         )
                     }
                     .disabled(following || !account.isSignedIn)
@@ -386,7 +392,11 @@ struct ThreadDetailView: View {
     /// Whether the account follows the forum this thread is in.
     private func loadFollowState() async {
         guard current.forumId != 0 else { return }
+        followError = false
         guard let detail = try? await ProtobufAPI.shared.forumDetail(forumId: current.forumId) else {
+            // A failed check must not pose as "not following": the button offers a retry
+            // instead of flipping the forum to followed by mistake.
+            followError = true
             return
         }
         isFollowing = detail.isLike

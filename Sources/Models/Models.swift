@@ -320,4 +320,6 @@ struct AddPostResult {
     let postId: Int64
     let threadId: Int64
     let message: String
+    /// Set when the server asked for a captcha without failing the call outright.
+    let captcha: CaptchaChallenge?
 }

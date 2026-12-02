@@ -9,6 +9,9 @@ final class AccountModel: ObservableObject {
     @Published private(set) var reminder: ReminderResult?
     @Published var errorMessage: String?
     @Published var isBusy = false
+    /// The stored credential was refused by the server, so the account looks signed in
+    /// while nothing signed in works. RootView shows the login page for this.
+    @Published var sessionInvalid = false
 
     init() {
         reload()
@@ -31,6 +34,7 @@ final class AccountModel: ObservableObject {
             cookie: cookies.cookie
         )
         reload()
+        sessionInvalid = false
         await refreshUser()
         return session
     }
@@ -39,15 +43,28 @@ final class AccountModel: ObservableObject {
         guard isSignedIn else { return }
         do {
             user = try await AccountAPI.shared.userInfo()
-            reminder = try? await FormAPI.shared.reminder()
+            sessionInvalid = false
+            // A failed refresh must not wipe the last good badge: the counts stay until a
+            // refresh actually arrives, instead of flashing to zero on a blip.
+            if let fresh = try? await FormAPI.shared.reminder() {
+                reminder = fresh
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            // A server refusal on the identity call means the credential was rejected — a
+            // transport failure would have thrown before the server answered. Only the
+            // refusal prompts a re-login; anything else is shown as an error.
+            if error is TiebaServerError {
+                sessionInvalid = true
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
     func switchTo(_ id: String) {
         SessionStore.shared.switchTo(id)
         reload()
+        sessionInvalid = false
         Task { await refreshUser() }
     }
 
@@ -60,5 +77,6 @@ final class AccountModel: ObservableObject {
         reload()
         user = nil
         reminder = nil
+        sessionInvalid = false
     }
 }

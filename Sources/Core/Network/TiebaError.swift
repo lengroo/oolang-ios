@@ -1,5 +1,93 @@
 import Foundation
 
+/// What the server asks the user to complete before it accepts a write: a captcha
+/// (error 5 or 6, or need_vcode), as VerificationRequiredException carries it on Android.
+struct CaptchaChallenge: Identifiable {
+    let vcodeMd5: String
+    let vcodeType: String
+    let picUrl: String
+    /// need_vcode from the info field: the trigger when the error code itself is zero.
+    let needVcode: Bool
+
+    var id: String { picUrl }
+
+    /// Whether the challenge opens as a web page in the app: type 6, with its address.
+    var inApp: Bool { vcodeType == "6" && picUrl.hasPrefix("http") }
+
+    /// Reads the captcha fields out of an AddPostResponseData body: PostAntiInfo (14)
+    /// first, VcodeInfo (17) after it, the way PostRemoteDataSource reads them.
+    /// Returns nothing when there is no page to open.
+    static func parse(data: [UInt8]) -> CaptchaChallenge? {
+        var reader = ProtoReader(data)
+        var info: (needVcode: Bool, md5: String, type: String, picUrl: String)?
+        var anti: (md5: String, type: String, picUrl: String)?
+        while let tag = reader.nextTag() {
+            if tag.field == 14, tag.wire == .lengthDelimited {
+                info = parseInfo(reader.readBytes())
+            } else if tag.field == 17, tag.wire == .lengthDelimited {
+                anti = parseVcode(reader.readBytes())
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        let md5 = info?.md5 ?? anti?.md5 ?? ""
+        let type = info?.type ?? anti?.type ?? ""
+        let picUrl = info?.picUrl ?? anti?.picUrl ?? ""
+        guard !picUrl.isEmpty else { return nil }
+        return CaptchaChallenge(vcodeMd5: md5, vcodeType: type, picUrl: picUrl, needVcode: info?.needVcode ?? false)
+    }
+
+    // PostAntiInfo: need_vcode = 3, vcode_md5 = 4, vcode_type = 6, vcode_pic_url = 12.
+    private static func parseInfo(_ bytes: [UInt8]) -> (needVcode: Bool, md5: String, type: String, picUrl: String) {
+        var reader = ProtoReader(bytes)
+        var needVcode = false
+        var md5 = ""
+        var type = ""
+        var picUrl = ""
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (3, .lengthDelimited): needVcode = reader.readString() == "1"
+            case (4, .lengthDelimited): md5 = reader.readString()
+            case (6, .lengthDelimited): type = reader.readString()
+            case (12, .lengthDelimited): picUrl = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (needVcode, md5, type, picUrl)
+    }
+
+    // VcodeInfo: vcode_md5 = 1, vcode_pic_url = 2, vcode_type = 3.
+    private static func parseVcode(_ bytes: [UInt8]) -> (md5: String, type: String, picUrl: String) {
+        var reader = ProtoReader(bytes)
+        var md5 = ""
+        var picUrl = ""
+        var type = ""
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): md5 = reader.readString()
+            case (2, .lengthDelimited): picUrl = reader.readString()
+            case (3, .lengthDelimited): type = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (md5, type, picUrl)
+    }
+}
+
+/// A captcha passed: the answer to send with the post again, with the challenge it came from.
+struct CaptchaAnswer {
+    let vcode: String
+    let vcodeMd5: String
+    let vcodeType: String
+}
+
+/// The server refused a write until the user completes a captcha.
+struct CaptchaRequired: LocalizedError {
+    let challenge: CaptchaChallenge
+
+    var errorDescription: String? { "需要完成验证才能发送" }
+}
+
 /// A protocol error the server reported in a response's error field.
 struct TiebaServerError: LocalizedError {
     let code: Int32
@@ -13,12 +101,14 @@ struct TiebaServerError: LocalizedError {
 /// What went wrong before the server answered.
 enum TiebaClientError: LocalizedError {
     case notLoggedIn
+    case sessionExpired
     case badStatus(Int)
     case unreadable(String)
 
     var errorDescription: String? {
         switch self {
         case .notLoggedIn: return "先登录再操作"
+        case .sessionExpired: return "登录已过期，请重新登录"
         case .badStatus(let code): return "服务器返回 HTTP \(code)"
         case .unreadable(let why): return "看不懂服务器的回应：\(why)"
         }
@@ -34,12 +124,31 @@ enum TiebaErrorReader {
             if tag.field == 1, tag.wire == .lengthDelimited {
                 let body = reader.readBytes()
                 if let error = parse(body), error.code != 0 {
+                    // A captcha (error 5 or 6) carries what the verification page needs in
+                    // the data field, so the caller can show it instead of a dead error.
+                    if (error.code == 5 || error.code == 6),
+                       let challenge = captchaChallenge(in: bytes) {
+                        throw CaptchaRequired(challenge: challenge)
+                    }
                     throw error
                 }
             } else {
                 reader.skip(tag.wire)
             }
         }
+    }
+
+    /// The data field of a response, parsed for its captcha fields — only run when the
+    /// error already said captcha, so the common path pays nothing for it.
+    private static func captchaChallenge(in bytes: [UInt8]) -> CaptchaChallenge? {
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                return CaptchaChallenge.parse(data: reader.readBytes())
+            }
+            reader.skip(tag.wire)
+        }
+        return nil
     }
 
     private static func parse(_ bytes: [UInt8]) -> TiebaServerError? {

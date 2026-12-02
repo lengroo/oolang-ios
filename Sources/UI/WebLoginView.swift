@@ -8,8 +8,15 @@ struct WebLoginView: View {
     @EnvironmentObject private var account: AccountModel
     @Environment(\.dismiss) private var dismiss
 
+    /// A reason shown above the page, such as the stored login having expired.
+    let notice: String?
+
     @State private var phase: Phase = .web
     @State private var handed = false
+
+    init(notice: String? = nil) {
+        self.notice = notice
+    }
 
     enum Phase: Equatable {
         case web
@@ -31,6 +38,17 @@ struct WebLoginView: View {
                 if phase != .web {
                     Color.black.opacity(0.35).ignoresSafeArea()
                     card
+                }
+            }
+            .overlay(alignment: .top) {
+                if let notice, phase == .web {
+                    Text(notice)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.orange, in: Capsule())
+                        .padding(.top, 8)
                 }
             }
             .navigationTitle("登录贴吧")

@@ -24,6 +24,7 @@ struct ForumThreadListView: View {
     @State private var tabs: [ForumTab] = []
     @State private var selectedTab: ForumTab?
     @State private var showRule = false
+    @State private var showComposer = false
     @State private var ruleText: String?
     @State private var ruleError: String?
 
@@ -123,6 +124,18 @@ struct ForumThreadListView: View {
                     Image(systemName: "magnifyingglass")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    if account.isSignedIn {
+                        showComposer = true
+                    } else {
+                        rowActions.showLogin = true
+                    }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .disabled(forum == nil)
+            }
         }
         .refreshable { await reload() }
         .task {
@@ -138,6 +151,12 @@ struct ForumThreadListView: View {
             }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
+        .sheet(isPresented: $showComposer) {
+            NewThreadComposer(forumId: forum?.id ?? 0, forumName: forumName) { _ in
+                Task { await reload() }
+            }
+            .environmentObject(account)
+        }
         .fullScreenCover(item: $viewerRequest) { request in
             PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
         }

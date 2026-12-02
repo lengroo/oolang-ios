@@ -625,9 +625,12 @@ enum PbDecode {
         var tid: Int64 = 0
         var pid: Int64 = 0
         var message = ""
+        var dataBytes: [UInt8]?
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
-                var inner = ProtoReader(reader.readBytes())
+                let body = reader.readBytes()
+                dataBytes = body
+                var inner = ProtoReader(body)
                 while let nested = inner.nextTag() {
                     switch (nested.field, nested.wire) {
                     case (2, .lengthDelimited): tid = Int64(inner.readString()) ?? 0
@@ -640,7 +643,10 @@ enum PbDecode {
                 reader.skip(tag.wire)
             }
         }
-        return AddPostResult(postId: pid, threadId: tid, message: message)
+        // need_vcode with a zero error code still asks for a captcha; the code 5/6 case
+        // never reaches here, as the error check throws first.
+        let captcha = dataBytes.flatMap { CaptchaChallenge.parse(data: $0) }.flatMap { $0.needVcode ? $0 : nil }
+        return AddPostResult(postId: pid, threadId: tid, message: message, captcha: captcha)
     }
 
     /// GetUserInfoResponseData: user = 1.

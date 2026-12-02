@@ -59,6 +59,9 @@ struct RootView: View {
         .task {
             await account.refreshUser()
         }
+        .sheet(isPresented: Binding(get: { account.sessionInvalid }, set: { if !$0 { account.sessionInvalid = false } })) {
+            WebLoginView(notice: "登录已失效，请重新登录").environmentObject(account)
+        }
         .onOpenURL { url in
             if let link = DeepLink.parse(url) {
                 router.open(link)
