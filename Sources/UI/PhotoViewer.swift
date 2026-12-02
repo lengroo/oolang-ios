@@ -9,7 +9,7 @@ final class RemoteImageCache: NSObject {
 
     private let cache = NSCache<NSURL, UIImage>()
 
-    private init() {
+    private override init() {
         // A count limit alone does not bound memory: 200 large pictures is hundreds of
         // megabytes. Cost each picture at 4 bytes a pixel and cap the total, and drop the
         // whole cache when the system says memory is short, before it kills the app.
