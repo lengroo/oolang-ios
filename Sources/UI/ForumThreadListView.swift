@@ -15,6 +15,10 @@ struct ForumThreadListView: View {
     /// Whether the sort order has been taken from the forum's own pick (or the global
     /// default) yet, so the first page already comes in the picked order.
     @State private var sortApplied = false
+    /// Whether the first page has loaded: returning from a thread re-runs .task, and
+    /// without this the list would clear and refetch on every return. Pull-to-refresh,
+    /// posting and sort changes still call reload() directly.
+    @State private var didLoad = false
     @State private var viewerRequest: ViewerRequest?
     @ObservedObject private var settings = SettingsStore.shared
     /// The like and open actions for this list's rows.
@@ -143,7 +147,12 @@ struct ForumThreadListView: View {
                 sortType = ForumSortStore.sortType(for: forumName, default: settings.defaultSortType)
                 sortApplied = true
             }
-            await reload()
+            if !didLoad {
+                await reload()
+                // A failed or empty first load retries on the next appear; a loaded
+                // list stays put when coming back from a thread.
+                didLoad = !threads.isEmpty
+            }
         }
         .navigationDestination(isPresented: rowActions.isThreadPresented) {
             if let thread = rowActions.selectedThread {
