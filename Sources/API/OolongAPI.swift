@@ -304,7 +304,11 @@ final class OolongAPI {
     /// the port's own addition — the endpoint and fields are the client's thread-add call
     /// (BDUSS, kw, fid, title, content, tbs), and checkJson already throws on a
     /// non-zero error_code. Returns the new thread's id.
-    func addThread(forumId: Int64, forumName: String, title: String, content: String, tbs: String? = nil) async throws -> Int64 {
+    /// The vcode fields are the answer to a captcha the server asked for, sent back
+    /// with the retried request — the same three the reply path sends (protobuf 13/14/15),
+    /// as form fields here. Their names for thread/add are inferred from that path and
+    /// not yet confirmed against a live captcha demand.
+    func addThread(forumId: Int64, forumName: String, title: String, content: String, tbs: String? = nil, vcode: String? = nil, vcodeMd5: String? = nil, vcodeType: String? = nil) async throws -> Int64 {
         guard params.session != nil else { throw TiebaClientError.notLoggedIn }
         var business: [(String, String)] = [
             ("fid", String(forumId)),
@@ -313,6 +317,9 @@ final class OolongAPI {
             ("content", content),
         ]
         if let tbs { business.append(("tbs", tbs)) }
+        if let vcode { business.append(("vcode", vcode)) }
+        if let vcodeMd5 { business.append(("vcode_md5", vcodeMd5)) }
+        if let vcodeType { business.append(("vcode_type", vcodeType)) }
         let data = try await client.postForm(.form, path: "c/c/thread/add", params: business, includeTbs: tbs == nil, withSig: true)
         let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let inner = object["data"] as? [String: Any] ?? [:]

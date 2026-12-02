@@ -18,6 +18,9 @@ struct NewThreadComposer: View {
     @State private var showEmoticons = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var uploading = false
+    /// The captcha the server asked for, and the answer it gave back once passed.
+    @State private var captcha: CaptchaChallenge?
+    @State private var captchaAnswer: CaptchaAnswer?
 
     var body: some View {
         NavigationStack {
@@ -101,6 +104,15 @@ struct NewThreadComposer: View {
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                 }
             }
+            .sheet(item: $captcha) { challenge in
+                CaptchaView(challenge: challenge) { vcode in
+                    captchaAnswer = CaptchaAnswer(vcode: vcode, vcodeMd5: challenge.vcodeMd5, vcodeType: challenge.vcodeType)
+                    captcha = nil
+                    Task { await send() }
+                } onCancel: {
+                    captcha = nil
+                }
+            }
         }
     }
 
@@ -139,10 +151,18 @@ struct NewThreadComposer: View {
                 forumId: forumId,
                 forumName: forumName,
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                content: content.trimmingCharacters(in: .whitespacesAndNewlines)
+                content: content.trimmingCharacters(in: .whitespacesAndNewlines),
+                vcode: captchaAnswer?.vcode,
+                vcodeMd5: captchaAnswer?.vcodeMd5,
+                vcodeType: captchaAnswer?.vcodeType
             )
+            captchaAnswer = nil
             onPosted(tid)
             dismiss()
+        } catch let error as CaptchaRequired {
+            // The post waits on the verification; the answer retries it from the sheet.
+            captchaAnswer = nil
+            captcha = error.challenge
         } catch {
             errorMessage = error.localizedDescription
         }

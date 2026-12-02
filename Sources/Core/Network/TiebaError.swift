@@ -166,7 +166,11 @@ enum TiebaErrorReader {
     }
 
     /// Checks a form stack's JSON response the way checkJsonResponse does: a non-zero
-    /// error_code throws, and a refreshed anti_stat.tbs is kept.
+    /// error_code throws, and a refreshed anti_stat.tbs is kept. A captcha demand
+    /// (error 5 or 6, or info.need_vcode == "1") throws CaptchaRequired instead, with
+    /// the fields taken from the first of info / anti_stat / anti that has them —
+    /// the same order checkJsonResponse reads them in. Without a page to open there
+    /// is nothing to show, so that case falls through to the plain server error.
     static func checkJson(_ data: Data) throws {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw TiebaClientError.unreadable("不是 JSON")
@@ -176,9 +180,43 @@ enum TiebaErrorReader {
             SessionStore.shared.updateTbs(tbs)
         }
         let code = numberOf(object["error_code"])
+        let message = (object["error_msg"] as? String) ?? ""
+        let info = object["info"] as? [String: Any]
+        let needVcode = stringOf(info?["need_vcode"]) == "1"
+        if needVcode || code == 5 || code == 6 {
+            if let challenge = captchaChallengeJson(info: info, antiStat: object["anti_stat"] as? [String: Any], anti: object["anti"] as? [String: Any], needVcode: needVcode) {
+                throw CaptchaRequired(challenge: challenge)
+            }
+            throw TiebaServerError(code: Int32(code), message: message.isEmpty ? "需要完成验证才能发送" : message)
+        }
         if code != 0 {
-            let message = (object["error_msg"] as? String) ?? ""
             throw TiebaServerError(code: Int32(code), message: message)
+        }
+    }
+
+    /// The captcha fields of a form response: the first of info / anti_stat / anti
+    /// that carries a vcode_md5, as checkJsonResponse does. Nothing when no page
+    /// address came with it.
+    private static func captchaChallengeJson(info: [String: Any]?, antiStat: [String: Any]?, anti: [String: Any]?, needVcode: Bool) -> CaptchaChallenge? {
+        for fields in [info, antiStat, anti] {
+            guard let fields, !stringOf(fields["vcode_md5"]).isEmpty else { continue }
+            let picUrl = stringOf(fields["vcode_pic_url"])
+            guard !picUrl.isEmpty else { continue }
+            return CaptchaChallenge(
+                vcodeMd5: stringOf(fields["vcode_md5"]),
+                vcodeType: stringOf(fields["vcode_type"]),
+                picUrl: picUrl,
+                needVcode: needVcode
+            )
+        }
+        return nil
+    }
+
+    private static func stringOf(_ value: Any?) -> String {
+        switch value {
+        case let string as String: return string
+        case let number as NSNumber: return number.stringValue
+        default: return ""
         }
     }
 
