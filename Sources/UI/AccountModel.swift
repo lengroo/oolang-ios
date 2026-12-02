@@ -12,6 +12,10 @@ final class AccountModel: ObservableObject {
     /// The stored credential was refused by the server, so the account looks signed in
     /// while nothing signed in works. RootView shows the login page for this.
     @Published var sessionInvalid = false
+    /// Which session the expiry prompt already showed for. Dismissed once, it stays
+    /// dismissed for that session: a validation call that keeps failing for another
+    /// reason must not pop the sheet on every tab switch.
+    private var promptedInvalidSessionId: String?
 
     init() {
         reload()
@@ -35,15 +39,20 @@ final class AccountModel: ObservableObject {
         )
         reload()
         sessionInvalid = false
+        promptedInvalidSessionId = nil
         await refreshUser()
         return session
     }
 
     func refreshUser() async {
-        guard isSignedIn else { return }
+        guard let session else { return }
         do {
-            user = try await AccountAPI.shared.userInfo()
+            // The identity call needs the account's uid: upstream always sends it, and
+            // the request carries no uid anywhere else, so without it the server refuses
+            // every check — which this prompt used to report as an expired login.
+            user = try await AccountAPI.shared.userInfo(uid: session.uidValue)
             sessionInvalid = false
+            promptedInvalidSessionId = nil
             // A failed refresh must not wipe the last good badge: the counts stay until a
             // refresh actually arrives, instead of flashing to zero on a blip.
             if let fresh = try? await FormAPI.shared.reminder() {
@@ -53,9 +62,10 @@ final class AccountModel: ObservableObject {
             // A server refusal on the identity call means the credential was rejected — a
             // transport failure would have thrown before the server answered. Only the
             // refusal prompts a re-login; anything else is shown as an error.
-            if error is TiebaServerError {
+            if error is TiebaServerError, promptedInvalidSessionId != session.id {
+                promptedInvalidSessionId = session.id
                 sessionInvalid = true
-            } else {
+            } else if !(error is TiebaServerError) {
                 errorMessage = error.localizedDescription
             }
         }
@@ -65,6 +75,7 @@ final class AccountModel: ObservableObject {
         SessionStore.shared.switchTo(id)
         reload()
         sessionInvalid = false
+        promptedInvalidSessionId = nil
         Task { await refreshUser() }
     }
 
@@ -78,5 +89,6 @@ final class AccountModel: ObservableObject {
         user = nil
         reminder = nil
         sessionInvalid = false
+        promptedInvalidSessionId = nil
     }
 }

@@ -101,7 +101,7 @@ final class AccountAPI {
         )
         SessionStore.shared.save(session)
         _ = try? await sync()
-        if let fresh = try? await userInfo() {
+        if let fresh = try? await userInfo(uid: session.uidValue) {
             session.userName = fresh.name
             session.portrait = fresh.portrait
             SessionStore.shared.save(session)
