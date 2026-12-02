@@ -10,6 +10,9 @@ final class RemoteImageCache: NSObject {
     private let cache = NSCache<NSURL, UIImage>()
 
     private override init() {
+        // super.init() goes first: the memory-warning observer below uses self, and the
+        // compiler only inserts its own super.init() at the end of the initializer.
+        super.init()
         // A count limit alone does not bound memory: 200 large pictures is hundreds of
         // megabytes. Cost each picture at 4 bytes a pixel and cap the total, and drop the
         // whole cache when the system says memory is short, before it kills the app.
