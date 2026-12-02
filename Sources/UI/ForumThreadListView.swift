@@ -344,38 +344,46 @@ struct ForumHeaderView: View {
     var onToggleFollow: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AvatarView(url: forum.avatarURL, name: forum.name, size: 56, ring: true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(forum.name).font(.title3.weight(.semibold))
-                if !forum.slogan.isEmpty {
-                    Text(forum.slogan)
-                        .font(.caption)
-                        .foregroundStyle(OolongTheme.secondaryText)
-                        .lineLimit(2)
-                }
-                HStack(spacing: 12) {
-                    StatLabel(systemName: "person.2", text: "\(forum.memberNum.abbreviated) 关注")
-                    StatLabel(systemName: "text.bubble", text: "\(forum.postNum.abbreviated) 帖子")
-                    if forum.userLevel > 0 {
-                        StatLabel(systemName: "star", text: "等级 \(forum.userLevel)")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                AvatarView(url: forum.avatarURL, name: forum.name, size: 56, ring: true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(forum.name).font(.title3.weight(.semibold))
+                    if !forum.slogan.isEmpty {
+                        Text(forum.slogan)
+                            .font(.caption)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                            .lineLimit(2)
                     }
                 }
-            }
-            Spacer()
-            if let onToggleFollow {
-                Button(action: onToggleFollow) {
-                    if busy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(isFollowing ? "已关注" : "关注")
-                            .font(.caption.weight(.semibold))
+                Spacer()
+                if let onToggleFollow {
+                    Button(action: onToggleFollow) {
+                        if busy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(isFollowing ? "已关注" : "关注")
+                                .font(.caption.weight(.semibold))
+                        }
                     }
+                    .buttonStyle(.bordered)
+                    .tint(isFollowing ? OolongTheme.secondaryText : OolongTheme.accent)
+                    .disabled(busy)
                 }
-                .buttonStyle(.bordered)
-                .tint(isFollowing ? OolongTheme.secondaryText : OolongTheme.accent)
-                .disabled(busy)
             }
+            // Plain text on its own row, the way the author's version and upstream
+            // both show it. The icon labels that sat inside the name column rendered
+            // icon-only and scattered down the header on device, and blew the row's
+            // height up with them, leaving a big empty gap before the threads.
+            HStack(spacing: 16) {
+                Text("关注 \(forum.memberNum.abbreviated)")
+                Text("帖子 \(forum.postNum.abbreviated)")
+                if forum.userLevel > 0 {
+                    Text("等级 \(forum.userLevel)")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
         }
     }
 }
