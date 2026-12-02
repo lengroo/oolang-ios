@@ -104,6 +104,16 @@ struct SettingsView: View {
             }
 
             Section {
+                NavigationLink("诊断日志") {
+                    DiagnosticsView()
+                }
+            } header: {
+                Text("诊断")
+            } footer: {
+                Text("只记网络失败、登录失效、验证码和签到结果，最近 200 条，出了问题可以从里面导出。")
+            }
+
+            Section {
                 LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                 LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
                 LabeledContent("客户端身份", value: "22.10.1.0")

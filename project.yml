@@ -9,7 +9,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.0.1"
-    CURRENT_PROJECT_VERSION: "5"
+    CURRENT_PROJECT_VERSION: "6"
     SWIFT_VERSION: "5.9"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     OTHER_LDFLAGS: "-lsqlite3"
@@ -36,11 +36,28 @@ targets:
         SUPPORTS_MACCATALYST: "NO"
         ENABLE_BITCODE: "NO"
 
+  OolongTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Oolong
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: oolong.client.tests
+        INFOPLIST_FILE: Tests/Info.plist
+
 schemes:
   Oolong:
     build:
       targets:
         Oolong: all
+        OolongTests: all
+    test:
+      config: Debug
+      targets:
+        - OolongTests
     run:
       config: Debug
     archive:

@@ -61,63 +61,83 @@ final class TiebaClient {
     /// Posts one protobuf request: the fields first, then the encoded message named "data".
     @discardableResult
     func postProtobuf(_ profile: TiebaProfile, path: String, message: [UInt8], fields: [(String, String)] = []) async throws -> [UInt8] {
-        let body = MultipartBody(fields: fields, fileField: "data", file: message)
-        var request = self.request(profile, path: path, method: "POST")
-        request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
-        request.httpBody = body.encoded()
-        let (data, response) = try await session.data(for: request)
-        try checkStatus(response)
-        let bytes = [UInt8](data)
-        try TiebaErrorReader.check(bytes)
-        return bytes
+        do {
+            let body = MultipartBody(fields: fields, fileField: "data", file: message)
+            var request = self.request(profile, path: path, method: "POST")
+            request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+            request.httpBody = body.encoded()
+            let (data, response) = try await session.data(for: request)
+            try checkStatus(response)
+            let bytes = [UInt8](data)
+            try TiebaErrorReader.check(bytes)
+            return bytes
+        } catch {
+            DiagnosticsStore.shared.record(error: error, path: path)
+            throw error
+        }
     }
 
     /// Posts one raw multipart body, such as an upload: the fields are signed, the file is not.
     func postMultipart(_ profile: TiebaProfile, path: String, fields: [(String, String)], fileField: String, file: [UInt8], checkJson: Bool = true) async throws -> Data {
-        let signed = FormSignature.signedParams(fields, withSig: false)
-        let body = MultipartBody(fields: signed, fileField: fileField, file: file)
-        var request = self.request(profile, path: path, method: "POST")
-        request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
-        request.httpBody = body.encoded()
-        let (data, response) = try await session.data(for: request)
-        try checkStatus(response)
-        if checkJson { try TiebaErrorReader.checkJson(data) }
-        return data
+        do {
+            let signed = FormSignature.signedParams(fields, withSig: false)
+            let body = MultipartBody(fields: signed, fileField: fileField, file: file)
+            var request = self.request(profile, path: path, method: "POST")
+            request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+            request.httpBody = body.encoded()
+            let (data, response) = try await session.data(for: request)
+            try checkStatus(response)
+            if checkJson { try TiebaErrorReader.checkJson(data) }
+            return data
+        } catch {
+            DiagnosticsStore.shared.record(error: error, path: path)
+            throw error
+        }
     }
 
     /// Posts one form request: the business parameters with the common ones, then sign and sig.
     @discardableResult
     func postForm(_ profile: TiebaProfile, path: String, params business: [(String, String)], includeTbs: Bool = false, withSig: Bool = false, omitCommon: Set<String> = [], extraHeaders: [(String, String)] = []) async throws -> Data {
-        let businessNames = Set(business.map { $0.0 })
-        let common = params.form(profile, includeTbs: includeTbs)
-            .filter { !businessNames.contains($0.0) && !omitCommon.contains($0.0) }
-        let signed = FormSignature.signedParams(common + business, withSig: withSig)
-        let body = signed
-            .map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }
-            .joined(separator: "&")
-        var request = self.request(profile, path: path, method: "POST")
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        for (name, value) in extraHeaders {
-            request.setValue(value, forHTTPHeaderField: name)
+        do {
+            let businessNames = Set(business.map { $0.0 })
+            let common = params.form(profile, includeTbs: includeTbs)
+                .filter { !businessNames.contains($0.0) && !omitCommon.contains($0.0) }
+            let signed = FormSignature.signedParams(common + business, withSig: withSig)
+            let body = signed
+                .map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }
+                .joined(separator: "&")
+            var request = self.request(profile, path: path, method: "POST")
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            for (name, value) in extraHeaders {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+            request.httpBody = Data(body.utf8)
+            let (data, response) = try await session.data(for: request)
+            try checkStatus(response)
+            try TiebaErrorReader.checkJson(data)
+            return data
+        } catch {
+            DiagnosticsStore.shared.record(error: error, path: path)
+            throw error
         }
-        request.httpBody = Data(body.utf8)
-        let (data, response) = try await session.data(for: request)
-        try checkStatus(response)
-        try TiebaErrorReader.checkJson(data)
-        return data
     }
 
     /// Gets a JSON page of the web stack, such as the search page or a ranking.
     func get(_ profile: TiebaProfile, path: String, query: [(String, String)] = [], extraHeaders: [(String, String)] = []) async throws -> Data {
-        let suffix = query.isEmpty ? "" : "?" + query.map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }.joined(separator: "&")
-        var request = self.request(profile, path: path + suffix, method: "GET")
-        request.httpMethod = "GET"
-        for (name, value) in extraHeaders {
-            request.setValue(value, forHTTPHeaderField: name)
+        do {
+            let suffix = query.isEmpty ? "" : "?" + query.map { "\(Self.encode($0.0))=\(Self.encode($0.1))" }.joined(separator: "&")
+            var request = self.request(profile, path: path + suffix, method: "GET")
+            request.httpMethod = "GET"
+            for (name, value) in extraHeaders {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+            let (data, response) = try await session.data(for: request)
+            try checkStatus(response)
+            return data
+        } catch {
+            DiagnosticsStore.shared.record(error: error, path: path)
+            throw error
         }
-        let (data, response) = try await session.data(for: request)
-        try checkStatus(response)
-        return data
     }
 
     private func checkStatus(_ response: URLResponse) throws {

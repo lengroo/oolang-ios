@@ -65,6 +65,7 @@ final class AccountModel: ObservableObject {
             if error is TiebaServerError, promptedInvalidSessionId != session.id {
                 promptedInvalidSessionId = session.id
                 sessionInvalid = true
+                DiagnosticsStore.shared.record(.session, message: "登录已失效", detail: error.localizedDescription)
             } else if !(error is TiebaServerError) {
                 errorMessage = error.localizedDescription
             }

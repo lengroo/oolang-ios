@@ -92,6 +92,7 @@ enum SignAll {
             }
         }
 
+        DiagnosticsStore.shared.record(.signin, message: report.summary)
         return report
     }
 }

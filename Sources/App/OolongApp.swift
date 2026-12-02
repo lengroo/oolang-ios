@@ -7,6 +7,7 @@ struct OolongApp: App {
     @ObservedObject private var settings = SettingsStore.shared
 
     init() {
+        DiagnosticsStore.installUncaughtExceptionHandler()
         NetworkStatus.shared.start()
     }
 
