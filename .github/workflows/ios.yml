@@ -55,6 +55,24 @@ jobs:
           ls -d Oolong.xcodeproj
           xcodebuild -list -project Oolong.xcodeproj
 
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Oolong.xcodeproj \
+            -scheme Oolong \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            2>&1 | tee build-test.log || {
+              echo "::error::unit tests failed, last 100 lines below"
+              tail -100 build-test.log
+              exit 1
+            }
+
       - name: Archive without signing
         run: |
           set -o pipefail
@@ -81,7 +99,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build-archive.log
+          path: |
+            build-archive.log
+            build-test.log
           if-no-files-found: ignore
           retention-days: 7
 
