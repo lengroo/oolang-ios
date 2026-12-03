@@ -53,7 +53,7 @@ schemes:
     build:
       targets:
         Oolong: all
-        OolongTests: all
+        OolongTests: testing
     test:
       config: Debug
       targets:
