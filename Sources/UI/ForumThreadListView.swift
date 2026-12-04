@@ -27,10 +27,26 @@ struct ForumThreadListView: View {
     @State private var followBusy = false
     @State private var tabs: [ForumTab] = []
     @State private var selectedTab: ForumTab?
-    @State private var showRule = false
-    @State private var showComposer = false
+    @State private var sheet: Sheet?
     @State private var ruleText: String?
     @State private var ruleError: String?
+
+    /// One sheet at a time for this list's own presentations: the composer and
+    /// the forum rules. (The login sheet stays on `rowActions.showLogin`: that
+    /// state belongs to the row actions shared with the explore feed, and the
+    /// compose button only opens the composer when signed in, so the two can
+    /// never be up together.)
+    private enum Sheet: Identifiable {
+        case composer
+        case rule
+
+        var id: String {
+            switch self {
+            case .composer: return "composer"
+            case .rule: return "rule"
+            }
+        }
+    }
 
     init(forumName: String) {
         self.forumName = forumName
@@ -120,6 +136,7 @@ struct ForumThreadListView: View {
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
                 }
+                .accessibilityLabel("排序和吧规")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
@@ -127,17 +144,19 @@ struct ForumThreadListView: View {
                 } label: {
                     Image(systemName: "magnifyingglass")
                 }
+                .accessibilityLabel("吧内搜索")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     if account.isSignedIn {
-                        showComposer = true
+                        sheet = .composer
                     } else {
                         rowActions.showLogin = true
                     }
                 } label: {
                     Image(systemName: "square.and.pencil")
                 }
+                .accessibilityLabel("发帖")
                 .disabled(forum == nil)
             }
         }
@@ -160,42 +179,44 @@ struct ForumThreadListView: View {
             }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
-        .sheet(isPresented: $showComposer) {
-            NewThreadComposer(forumId: forum?.id ?? 0, forumName: forumName) { _ in
-                Task { await reload() }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .composer:
+                NewThreadComposer(forumId: forum?.id ?? 0, forumName: forumName) { _ in
+                    Task { await reload() }
+                }
+                .environmentObject(account)
+            case .rule:
+                NavigationStack {
+                    ScrollView {
+                        if let ruleText {
+                            Text(ruleText)
+                                .font(.body)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                        } else if let ruleError {
+                            Text(ruleError)
+                                .font(.footnote)
+                                .foregroundStyle(OolongTheme.secondaryText)
+                                .padding()
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                        }
+                    }
+                    .navigationTitle("\(forumName)吧规")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { self.sheet = nil }
+                        }
+                    }
+                }
             }
-            .environmentObject(account)
         }
         .fullScreenCover(item: $viewerRequest) { request in
             PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
-        }
-        .sheet(isPresented: $showRule) {
-            NavigationStack {
-                ScrollView {
-                    if let ruleText {
-                        Text(ruleText)
-                            .font(.body)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                    } else if let ruleError {
-                        Text(ruleError)
-                            .font(.footnote)
-                            .foregroundStyle(OolongTheme.secondaryText)
-                            .padding()
-                    } else {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    }
-                }
-                .navigationTitle("\(forumName)吧规")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showRule = false }
-                    }
-                }
-            }
         }
         .onChange(of: sortType) { _ in
             ForumSortStore.save(sortType, for: forumName)
@@ -213,7 +234,9 @@ struct ForumThreadListView: View {
                 .font(.footnote.weight(active ? .semibold : .regular))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(active ? OolongTheme.accent : OolongTheme.card, in: Capsule())
+                // The active pill puts white text on the accent: the brand hue is
+                // only 3.0–3.8:1, the darker fill is 5.5:1 or better for every accent.
+                .background(active ? OolongTheme.accentDeep : OolongTheme.card, in: Capsule())
                 .foregroundStyle(active ? .white : OolongTheme.secondaryText)
         }
         .buttonStyle(.plain)
@@ -246,7 +269,7 @@ struct ForumThreadListView: View {
     /// The forum's rules, from c/f/forum/forumRuleDetail.
     private func loadRule() async {
         guard let id = forum?.id, id != 0 else { return }
-        showRule = true
+        sheet = .rule
         ruleText = nil
         ruleError = nil
         do {
@@ -352,6 +375,8 @@ struct ForumHeaderView: View {
     var busy: Bool = false
     var onToggleFollow: (() -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
@@ -376,7 +401,7 @@ struct ForumHeaderView: View {
                         }
                     }
                     .buttonStyle(.bordered)
-                    .tint(isFollowing ? OolongTheme.secondaryText : OolongTheme.accent)
+                    .tint(isFollowing ? OolongTheme.secondaryText : OolongTheme.accentText)
                     .disabled(busy)
                 }
             }
@@ -384,15 +409,26 @@ struct ForumHeaderView: View {
             // both show it. The icon labels that sat inside the name column rendered
             // icon-only and scattered down the header on device, and blew the row's
             // height up with them, leaving a big empty gap before the threads.
-            HStack(spacing: 16) {
-                Text("关注 \(forum.memberNum.abbreviated)")
-                Text("帖子 \(forum.postNum.abbreviated)")
-                if forum.userLevel > 0 {
-                    Text("等级 \(forum.userLevel)")
-                }
+            // At accessibility text sizes the row stacks vertically instead of
+            // truncating or crowding on one line.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) { statsTexts }
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
+            } else {
+                HStack(spacing: 16) { statsTexts }
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
             }
-            .font(.caption2)
-            .foregroundStyle(OolongTheme.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private var statsTexts: some View {
+        Text("关注 \(forum.memberNum.abbreviated)")
+        Text("帖子 \(forum.postNum.abbreviated)")
+        if forum.userLevel > 0 {
+            Text("等级 \(forum.userLevel)")
         }
     }
 }
@@ -411,6 +447,40 @@ struct ThreadRowView: View {
     /// like button flipped the state away from what the server said.
     private var shownAgreeNum: Int {
         thread.agreeNum + (isLiked && !thread.hasAgree ? 1 : 0) - (!isLiked && thread.hasAgree ? 1 : 0)
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// The row's counts, without the spacer and the views label: at accessibility
+    /// text sizes the row stacks them vertically instead of truncating or
+    /// crowding them on one line.
+    @ViewBuilder
+    private var statsContent: some View {
+        if thread.video != nil {
+            Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
+                .font(.caption2)
+                .foregroundStyle(OolongTheme.accentText)
+                .padding(.vertical, 6)
+        }
+        Button(action: { onOpenThread?() }) {
+            StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        Button(action: { onAgree?() }) {
+            Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                .font(.caption2)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
+    }
+
+    private var viewsLabel: some View {
+        StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
+            .padding(.vertical, 6)
     }
 
     var body: some View {
@@ -450,32 +520,20 @@ struct ThreadRowView: View {
             // list, the comment button opens it. Both are padded to a tappable
             // height with room above, so a tap aimed here cannot land on the
             // picture grid right above it and open the viewer instead.
-            HStack(spacing: 18) {
-                if thread.video != nil {
-                    Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.accent)
-                        .padding(.vertical, 6)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    statsContent
+                    viewsLabel
                 }
-                Button(action: { onOpenThread?() }) {
-                    StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+                .padding(.top, 2)
+            } else {
+                HStack(spacing: 18) {
+                    statsContent
+                    Spacer()
+                    viewsLabel
                 }
-                .buttonStyle(.plain)
-                Button(action: { onAgree?() }) {
-                    Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.caption2)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(isLiked ? OolongTheme.accent : OolongTheme.secondaryText)
-                Spacer()
-                StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
-                    .padding(.vertical, 6)
+                .padding(.top, 2)
             }
-            .padding(.top, 2)
         }
         .padding(.vertical, OolongTheme.rowPadding)
     }

@@ -8,6 +8,7 @@ struct ThreadDetailView: View {
     let forumName: String
 
     @EnvironmentObject private var account: AccountModel
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @ObservedObject private var settings = SettingsStore.shared
     @State private var posts: [PostModel] = []
     @State private var threadInfo: ThreadSummary?
@@ -21,22 +22,36 @@ struct ThreadDetailView: View {
     @State private var onlyAuthor = false
     @State private var expanded: [Int64: [SubPostModel]] = [:]
     @State private var loadingFloor: Int64?
-    @State private var showComposer = false
-    @State private var replyTarget: PostModel?
-    @State private var showLogin = false
+    /// One sheet at a time: the composer, the login page, the report page, the
+    /// moderation panel. A single .sheet(item:) instead of four booleans, so two
+    /// presentations can never collide and the current one is always visible.
+    private enum Sheet: Identifiable {
+        case composer(replyTo: PostModel?)
+        case login
+        case report(URL)
+        case moderation
+
+        var id: String {
+            switch self {
+            case .composer: return "composer"
+            case .login: return "login"
+            case .report: return "report"
+            case .moderation: return "moderation"
+            }
+        }
+    }
+    @State private var sheet: Sheet?
     @State private var agreedPosts: Set<Int64> = []
     @State private var stored = false
     @State private var confirmDelete: PostModel?
     @State private var viewerRequest: ViewerRequest?
     @State private var playingVideo: TiebaVideo?
-    @State private var showModeration = false
     @State private var isFollowing = false
     /// The follow check failed, so the button cannot know which way it goes yet.
     @State private var followError = false
     @State private var showJump = false
     @State private var jumpText = ""
     @State private var following = false
-    @State private var reportURL: URL?
 
     init(thread: ThreadSummary, forumName: String) {
         self.thread = thread
@@ -57,7 +72,7 @@ struct ThreadDetailView: View {
                         poll: poll,
                         threadId: current.id,
                         forumId: forumId,
-                        onNeedLogin: { showLogin = true },
+                        onNeedLogin: { sheet = .login },
                         onVoted: { await reload() }
                     )
                 }
@@ -69,7 +84,7 @@ struct ThreadDetailView: View {
                 if let toast {
                     Text(toast)
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(OolongTheme.accent)
+                        .foregroundStyle(OolongTheme.accentText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
@@ -86,9 +101,8 @@ struct ThreadDetailView: View {
                         canDelete: post.author?.id == account.session?.uidValue || isOwnThread,
                         onExpand: { Task { await expandFloor(post) } },
                         onReply: {
-                            guard account.isSignedIn else { showLogin = true; return }
-                            replyTarget = post
-                            showComposer = true
+                            guard account.isSignedIn else { sheet = .login; return }
+                            sheet = .composer(replyTo: post)
                         },
                         onAgree: { Task { await agree(post) } },
                         onDelete: { confirmDelete = post },
@@ -188,7 +202,7 @@ struct ThreadDetailView: View {
                     .disabled(following || !account.isSignedIn)
                     Divider()
                     Button {
-                        showModeration = true
+                        sheet = .moderation
                     } label: {
                         Label("吧务管理", systemImage: "shield.lefthalf.filled")
                     }
@@ -210,19 +224,19 @@ struct ThreadDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .accessibilityLabel("更多操作")
             }
 
             if !settings.hideReply {
                 ToolbarItem(placement: .bottomBar) {
                     Button {
-                        guard account.isSignedIn else { showLogin = true; return }
-                        replyTarget = nil
-                        showComposer = true
+                        guard account.isSignedIn else { sheet = .login; return }
+                        sheet = .composer(replyTo: nil)
                     } label: {
                         Label("回复", systemImage: "square.and.pencil")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(OolongTheme.accent)
+                    .tint(OolongTheme.accentDeep)
                 }
             }
         }
@@ -245,25 +259,34 @@ struct ThreadDetailView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .sheet(isPresented: $showComposer) {
-            ReplyComposer(threadId: current.id, forumId: forumId, forumName: forumName, replyTo: replyTarget)
-                .environmentObject(account)
-        }
-        .sheet(isPresented: $showLogin) {
-            WebLoginView().environmentObject(account)
-        }
-        .sheet(isPresented: Binding(get: { reportURL != nil }, set: { if !$0 { reportURL = nil } })) {
-            if let reportURL {
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .composer(let replyTo):
+                ReplyComposer(threadId: current.id, forumId: forumId, forumName: forumName, replyTo: replyTo)
+                    .environmentObject(account)
+            case .login:
+                WebLoginView().environmentObject(account)
+            case .report(let url):
                 NavigationStack {
-                    TiebaWebView(url: reportURL)
+                    TiebaWebView(url: url)
                         .navigationTitle("举报")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("关闭") { self.reportURL = nil }
+                                Button("关闭") { self.sheet = nil }
                             }
                         }
                 }
+            case .moderation:
+                ModerationPanel(
+                    forumName: current.forumName,
+                    forumId: current.forumId,
+                    threadId: current.id,
+                    posts: posts
+                ) {
+                    await reload()
+                }
+                .environmentObject(account)
             }
         }
         .fullScreenCover(item: $viewerRequest) { request in
@@ -271,17 +294,6 @@ struct ThreadDetailView: View {
         }
         .fullScreenCover(item: $playingVideo) { video in
             VideoViewer(video: video, title: current.title)
-        }
-        .sheet(isPresented: $showModeration) {
-            ModerationPanel(
-                forumName: current.forumName,
-                forumId: current.forumId,
-                threadId: current.id,
-                posts: posts
-            ) {
-                await reload()
-            }
-            .environmentObject(account)
         }
         .confirmationDialog("删除这条回复？", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
             Button("删除", role: .destructive) {
@@ -381,10 +393,14 @@ struct ThreadDetailView: View {
     }
 
     /// Shows a short note above the list, then clears it, so it never sits there.
+    /// Four seconds, not two: a two-second note can vanish before a VoiceOver user
+    /// finishes hearing it. While VoiceOver is running the note stays until the
+    /// next one or a navigation, so it can always be re-read.
     private func showToast(_ text: String) {
         toast = text
+        guard !voiceOverEnabled else { return }
         Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
             if toast == text { toast = nil }
         }
     }
@@ -446,7 +462,7 @@ struct ThreadDetailView: View {
     }
 
     private func agree(_ post: PostModel) async {
-        guard account.isSignedIn else { showLogin = true; return }
+        guard account.isSignedIn else { sheet = .login; return }
         let agreed = agreedPosts.contains(post.id)
         do {
             _ = try await FormAPI.shared.opAgree(
@@ -461,7 +477,7 @@ struct ThreadDetailView: View {
     }
 
     private func toggleStore() async {
-        guard account.isSignedIn else { showLogin = true; return }
+        guard account.isSignedIn else { sheet = .login; return }
         do {
             if stored {
                 try await FormAPI.shared.removeStore(threadId: current.id, forumId: forumId)
@@ -481,7 +497,7 @@ struct ThreadDetailView: View {
         do {
             let check = try await FormAPI.shared.reportUrl(postId: posts.first?.id ?? 0)
             if let raw = check.url, let url = URL(string: raw) {
-                reportURL = url
+                sheet = .report(url)
             } else {
                 showToast(check.canReport ? "服务器没有给出举报页面" : "这个帖子不能举报")
             }
@@ -553,26 +569,35 @@ struct PostCell: View {
                 Button(action: onAgree) {
                     Image(systemName: isAgreed ? "hand.thumbsup.fill" : "hand.thumbsup")
                         .font(.footnote)
-                        .foregroundStyle(isAgreed ? OolongTheme.accent : OolongTheme.secondaryText)
+                        .foregroundStyle(isAgreed ? OolongTheme.accentText : OolongTheme.secondaryText)
                         .frame(width: 32, height: 32)
                         .background(OolongTheme.card, in: Circle())
+                        // The circle stays 32 pt, but the hit area is 44 pt: the
+                        // 32 pt button was below the platform's default control size.
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("点赞")
+                .accessibilityValue(isAgreed ? "已点赞" : "未点赞")
                 Button(action: onReply) {
                     Image(systemName: "arrowshape.turn.up.left")
                         .font(.footnote)
                         .frame(width: 32, height: 32)
                         .background(OolongTheme.card, in: Circle())
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("回复这条帖子")
                 if canDelete {
                     Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
                             .font(.footnote)
                             .frame(width: 32, height: 32)
                             .background(OolongTheme.card, in: Circle())
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("删除这条回复")
                 }
             }
 
@@ -652,7 +677,7 @@ struct PostCell: View {
                             }
                         }
                         .buttonStyle(.borderless)
-                        .foregroundStyle(OolongTheme.accent)
+                        .foregroundStyle(OolongTheme.accentText)
                     }
                 }
                 .padding(10)

@@ -21,6 +21,14 @@ struct NewThreadComposer: View {
     /// The captcha the server asked for, and the answer it gave back once passed.
     @State private var captcha: CaptchaChallenge?
     @State private var captchaAnswer: CaptchaAnswer?
+    @State private var showDiscardConfirm = false
+
+    /// Whether the sheet holds an unsent title or text: swiping it away with a
+    /// draft discards the draft, so the swipe is blocked and Cancel asks first.
+    private var hasDraft: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -57,7 +65,7 @@ struct NewThreadComposer: View {
                 }
 
                 if let errorMessage {
-                    Text(errorMessage).font(.footnote).foregroundStyle(.red).padding(.horizontal)
+                    Text(errorMessage).font(.footnote).foregroundStyle(OolongTheme.errorText).padding(.horizontal)
                 }
 
                 if !picked.isEmpty && !uploading {
@@ -76,18 +84,22 @@ struct NewThreadComposer: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        if hasDraft { showDiscardConfirm = true } else { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .bottomBar) {
                     HStack {
                         PhotosPicker(selection: $picked, maxSelectionCount: 9, matching: .images) {
                             Image(systemName: "photo.on.rectangle")
                         }
+                        .accessibilityLabel("选择图片")
                         Button {
                             showEmoticons.toggle()
                         } label: {
                             Image(systemName: showEmoticons ? "face.smiling.fill" : "face.smiling")
                         }
+                        .accessibilityLabel("表情")
                         if uploading {
                             ProgressView().controlSize(.small)
                         }
@@ -100,9 +112,14 @@ struct NewThreadComposer: View {
                         if isSending { ProgressView() } else { Text("发布").bold() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(OolongTheme.accent)
+                    .tint(OolongTheme.accentDeep)
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                 }
+            }
+            .interactiveDismissDisabled(hasDraft)
+            .confirmationDialog("放弃这篇草稿？", isPresented: $showDiscardConfirm) {
+                Button("放弃", role: .destructive) { dismiss() }
+                Button("取消", role: .cancel) {}
             }
             .sheet(item: $captcha) { challenge in
                 CaptchaView(challenge: challenge) { vcode in

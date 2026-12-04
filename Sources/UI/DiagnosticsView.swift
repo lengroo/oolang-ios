@@ -23,7 +23,7 @@ struct DiagnosticsView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(OolongTheme.accentSoft, in: Capsule())
-                            .foregroundStyle(OolongTheme.accent)
+                            .foregroundStyle(OolongTheme.accentText)
                         Text(event.message)
                             .font(.subheadline)
                         Spacer()
@@ -46,6 +46,7 @@ struct DiagnosticsView: View {
                 ShareLink(item: store.exportText()) {
                     Image(systemName: "square.and.arrow.up")
                 }
+                .accessibilityLabel("分享诊断日志")
                 .disabled(store.entries.isEmpty)
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -54,6 +55,7 @@ struct DiagnosticsView: View {
                 } label: {
                     Image(systemName: "trash")
                 }
+                .accessibilityLabel("清空诊断日志")
                 .disabled(store.entries.isEmpty)
             }
         }

@@ -149,13 +149,73 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var color: Color {
+    /// The accent's fixed RGB, the brand hue itself.
+    var rgb: (r: Double, g: Double, b: Double) {
         switch self {
-        case .oolong: return Color(red: 0.44, green: 0.60, blue: 0.13)
-        case .tieba: return Color(red: 0.20, green: 0.51, blue: 0.90)
-        case .sunset: return Color(red: 0.93, green: 0.45, blue: 0.20)
-        case .ink: return Color(red: 0.28, green: 0.30, blue: 0.34)
+        case .oolong: return (0.44, 0.60, 0.13)
+        case .tieba: return (0.20, 0.51, 0.90)
+        case .sunset: return (0.93, 0.45, 0.20)
+        case .ink: return (0.28, 0.30, 0.34)
         }
+    }
+
+    var color: Color {
+        Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    /// How far the text variant darkens toward black in light mode (1.0 = unchanged).
+    /// Chosen so the text reads at least 4.5:1 on white and on the 12%/15% tints:
+    /// lime 0.75 (5.5:1 / 4.8:1), blue 0.80 (5.6:1 / 4.9:1), orange 0.70 (5.5:1 / 4.9:1),
+    /// ink already passes in light mode, so it stays put.
+    var lightTextScale: Double {
+        switch self {
+        case .oolong: return 0.75
+        case .tieba: return 0.80
+        case .sunset: return 0.70
+        case .ink: return 1.0
+        }
+    }
+
+    /// How far the text variant lightens toward white in dark mode (0.0 = unchanged).
+    /// Only ink needs it: the fixed ink is 1.99:1 on a dark background, so it is
+    /// mixed 30% toward white (5.5:1 on black, 5.1:1 on the 15% tint). The other
+    /// three already pass in dark mode as they are.
+    var darkTextLighten: Double {
+        switch self {
+        case .ink: return 0.30
+        default: return 0.0
+        }
+    }
+
+    /// The accent as text: darkened in light mode, lightened in dark mode where the
+    /// fixed hue would vanish, so accent-coloured text reaches 4.5:1 on its
+    /// background. The brand hue never changes; only the lightness moves. Resolves
+    /// from the trait collection at render time, so it follows the appearance.
+    var textColor: Color {
+        let base = rgb
+        let light = (r: base.r * lightTextScale, g: base.g * lightTextScale, b: base.b * lightTextScale)
+        let dark = (
+            r: base.r + (1 - base.r) * darkTextLighten,
+            g: base.g + (1 - base.g) * darkTextLighten,
+            b: base.b + (1 - base.b) * darkTextLighten
+        )
+        return Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
+        })
+    }
+
+    /// The light-mode text value as a fixed fill: prominent buttons and the active
+    /// tab pill put white text on the accent, and white on the brand hue is only
+    /// 3.0–3.8:1. This darker fill reads 5.5:1 or better for every accent, in both
+    /// appearances, while still reading as the same hue.
+    var deepColor: Color {
+        let base = rgb
+        return Color(
+            red: base.r * lightTextScale,
+            green: base.g * lightTextScale,
+            blue: base.b * lightTextScale
+        )
     }
 }
 

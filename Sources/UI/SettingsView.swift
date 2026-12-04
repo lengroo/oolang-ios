@@ -97,7 +97,7 @@ struct SettingsView: View {
                     showClearConfirm = true
                 }
                 if cleared {
-                    Text("已清理").font(.footnote).foregroundStyle(OolongTheme.accent)
+                    Text("已清理").font(.footnote).foregroundStyle(OolongTheme.accentText)
                 }
             } header: {
                 Text("存储")

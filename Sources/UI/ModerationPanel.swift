@@ -79,7 +79,7 @@ struct ModerationPanel: View {
                     Section {
                         Text(notice)
                             .font(.footnote)
-                            .foregroundStyle(OolongTheme.accent)
+                            .foregroundStyle(OolongTheme.accentText)
                     }
                 }
             }

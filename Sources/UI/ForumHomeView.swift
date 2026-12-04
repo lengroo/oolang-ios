@@ -154,7 +154,7 @@ struct ForumHomeView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(OolongTheme.accentSoft, in: Capsule())
-                    .foregroundStyle(OolongTheme.accent)
+                    .foregroundStyle(OolongTheme.accentText)
                     .disabled(signing || followed.isEmpty)
                     .opacity(signing || followed.isEmpty ? 0.5 : 1)
 
@@ -174,7 +174,7 @@ struct ForumHomeView: View {
                 if let signMessage {
                     Text(signMessage)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(OolongTheme.accent)
+                        .foregroundStyle(OolongTheme.accentText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -183,7 +183,9 @@ struct ForumHomeView: View {
             } header: {
                 Text("关注的吧")
             } footer: {
-                Text("点卡片直接进吧，长按「全部关注」可以管理。")
+                // The footer used to promise a long-press that does not exist
+                // anywhere in the app; it now says what the button does.
+                Text("点卡片直接进吧，点「全部关注」查看全部。")
             }
         }
     }
@@ -285,7 +287,7 @@ struct FollowedForumCard: View {
                     TagBadge(text: "Lv.\(forum.level)", tint: OolongTheme.secondaryText)
                 } else {
                     Text(shortCount(forum.memberNum))
-                        .font(.system(size: 10))
+                        .font(.caption2)
                         .foregroundStyle(OolongTheme.secondaryText)
                 }
             }

@@ -11,15 +11,27 @@ struct CaptchaView: View {
     let onPassed: (String) -> Void
     let onCancel: () -> Void
 
+    /// Whether the captcha page is still loading: the sheet opens on a blank
+    /// web view otherwise, with nothing to show until the page arrives.
+    @State private var pageLoading = true
+
     var body: some View {
         NavigationStack {
-            if let url = URL(string: challenge.picUrl) {
-                CaptchaWebView(url: url, onPassed: onPassed)
-                    .ignoresSafeArea(edges: .bottom)
-            } else {
-                Text("验证码地址打不开")
-                    .font(.footnote)
-                    .foregroundStyle(OolongTheme.secondaryText)
+            ZStack {
+                if let url = URL(string: challenge.picUrl) {
+                    CaptchaWebView(url: url, onPassed: onPassed, onLoading: { loading in pageLoading = loading })
+                        .ignoresSafeArea(edges: .bottom)
+                } else {
+                    Text("验证码地址打不开")
+                        .font(.footnote)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
+                if pageLoading, URL(string: challenge.picUrl) != nil {
+                    ProgressView()
+                        .controlSize(.large)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(OolongTheme.background)
+                }
             }
         }
         .navigationTitle("验证码")
@@ -37,6 +49,9 @@ struct CaptchaView: View {
 private struct CaptchaWebView: UIViewRepresentable {
     let url: URL
     let onPassed: (String) -> Void
+    /// Whether the page is still loading, so the caller can show a spinner
+    /// instead of a blank web view.
+    var onLoading: (Bool) -> Void = { _ in }
 
     func makeUIView(context: Context) -> WKWebView {
         let content = WKUserContentController()
@@ -52,7 +67,7 @@ private struct CaptchaWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPassed: onPassed) }
+    func makeCoordinator() -> Coordinator { Coordinator(onPassed: onPassed, onLoading: onLoading) }
 
     /// Cookies are written asynchronously, so the first request waits for them — the same
     /// wait TiebaWebView does, or the page opens signed out.
@@ -120,16 +135,27 @@ private struct CaptchaWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private let onPassed: (String) -> Void
+        private let onLoading: (Bool) -> Void
         private var done = false
 
-        init(onPassed: @escaping (String) -> Void) {
+        init(onPassed: @escaping (String) -> Void, onLoading: @escaping (Bool) -> Void) {
             self.onPassed = onPassed
+            self.onLoading = onLoading
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            onLoading(true)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onLoading(false)
             // The user script runs on every navigation already; evaluating again covers a
             // page that replaced the document without a navigation the script saw.
             webView.evaluateJavaScript(CaptchaWebView.script, completionHandler: nil)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            onLoading(false)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

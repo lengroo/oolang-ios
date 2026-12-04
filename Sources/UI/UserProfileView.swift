@@ -63,7 +63,7 @@ struct UserProfileView: View {
                             Label(isFollowing || profile.isFriend ? "取消关注" : "关注", systemImage: "person.badge.plus")
                         }
                         .buttonStyle(.bordered)
-                        .tint(OolongTheme.accent)
+                        .tint(OolongTheme.accentText)
                         Button {
                             guard account.isSignedIn else { showLogin = true; return }
                             Task { await toggleBlock() }
@@ -71,7 +71,7 @@ struct UserProfileView: View {
                             Label(isBlocked ? "解除屏蔽" : "屏蔽这个人", systemImage: isBlocked ? "hand.raised.slash" : "hand.raised")
                         }
                         .buttonStyle(.bordered)
-                        .tint(isBlocked ? OolongTheme.accent : OolongTheme.secondaryText)
+                        .tint(isBlocked ? OolongTheme.accentText : OolongTheme.secondaryText)
                         .disabled(blocking)
                     }
                 }
@@ -79,7 +79,7 @@ struct UserProfileView: View {
                 if likedForums.isEmpty && likedForumsError {
                     Section("关注的吧") {
                         Button("加载失败，点按重试") { Task { await reload() } }
-                            .foregroundStyle(OolongTheme.accent)
+                            .foregroundStyle(OolongTheme.accentText)
                     }
                 }
                 if !likedForums.isEmpty {

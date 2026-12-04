@@ -376,7 +376,10 @@ struct PhotoViewer: View {
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
                     .background(.black.opacity(0.45), in: Circle())
+                    // The circle stays 36 pt, but the hit area is 44 pt.
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("关闭")
 
             Spacer()
 
@@ -405,8 +408,10 @@ struct PhotoViewer: View {
                 }
                 .frame(width: 36, height: 36)
                 .background(.black.opacity(0.45), in: Circle())
+                .frame(width: 44, height: 44)
             }
             .disabled(saving)
+            .accessibilityLabel("保存到相册")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -425,6 +430,7 @@ struct PhotoViewer: View {
                     Image(systemName: "square.and.arrow.up")
                         .foregroundStyle(.white)
                 }
+                .accessibilityLabel("分享这张图片")
             }
         }
         .padding(.horizontal, 20)

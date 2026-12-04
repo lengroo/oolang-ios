@@ -43,12 +43,13 @@ struct PollView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(OolongTheme.accentDeep)
                 .disabled(selected.isEmpty || voting)
             }
             if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(OolongTheme.errorText)
             }
         }
         .padding()
@@ -80,7 +81,7 @@ struct PollView: View {
                         Image(systemName: selected.contains(option.id)
                               ? (poll.isMulti ? "checkmark.square.fill" : "checkmark.circle.fill")
                               : (poll.isMulti ? "square" : "circle"))
-                            .foregroundStyle(selected.contains(option.id) ? OolongTheme.accent : OolongTheme.secondaryText)
+                            .foregroundStyle(selected.contains(option.id) ? OolongTheme.accentText : OolongTheme.secondaryText)
                     }
                     Text(option.text)
                         .font(.subheadline)
@@ -95,7 +96,7 @@ struct PollView: View {
                             .foregroundStyle(OolongTheme.secondaryText)
                         if picked.contains(option.id) {
                             Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(OolongTheme.accent)
+                                .foregroundStyle(OolongTheme.accentText)
                         }
                     } else if !option.image.isEmpty {
                         PhotoImage(url: URL(string: option.image))

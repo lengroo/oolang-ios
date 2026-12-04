@@ -29,7 +29,7 @@ struct AvatarView: View {
         ZStack {
             OolongTheme.card
             Text(name.first.map(String.init) ?? "吧")
-                .font(.system(size: size * 0.45, weight: .semibold))
+                .font(.system(size: max(11, size * 0.45), weight: .semibold))
                 .foregroundStyle(OolongTheme.secondaryText)
         }
     }
@@ -62,7 +62,7 @@ struct ContentImageView: View {
                         if content.width > 0, content.height > 0,
                            Double(content.height) / Double(content.width) > 2.5 {
                             Text("长图")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
@@ -86,7 +86,7 @@ struct ForumChip: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(OolongTheme.accentSoft, in: Capsule())
-            .foregroundStyle(OolongTheme.accent)
+            .foregroundStyle(OolongTheme.accentText)
     }
 }
 
@@ -160,7 +160,7 @@ struct PreviewImageGrid: View {
 /// A neutral tag, such as 置顶 or 精品.
 struct TagBadge: View {
     let text: String
-    var tint: Color = OolongTheme.accent
+    var tint: Color = OolongTheme.accentText
 
     var body: some View {
         Text(text)
@@ -185,7 +185,7 @@ struct ErrorBanner: View {
                 Button("重试", action: retry).font(.footnote.weight(.semibold))
             }
         }
-        .foregroundStyle(.red)
+        .foregroundStyle(OolongTheme.errorText)
         .padding(10)
         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, OolongTheme.padding)
@@ -212,11 +212,14 @@ struct EmptyHint: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            // Neutral, not accent: the accent is spent on interactive elements and
+            // status, and an empty-state icon is decoration. One signature element
+            // is enough; this one stays quiet.
             Image(systemName: systemImage)
                 .font(.system(size: 28, weight: .light))
-                .foregroundStyle(OolongTheme.accent)
+                .foregroundStyle(OolongTheme.secondaryText)
                 .frame(width: 64, height: 64)
-                .background(OolongTheme.accentSoft, in: Circle())
+                .background(OolongTheme.card, in: Circle())
             Text(title)
                 .font(.subheadline)
                 .foregroundStyle(OolongTheme.secondaryText)
@@ -237,7 +240,7 @@ struct EmptyHint: View {
 /// menu row read as designed.
 struct MenuIcon: View {
     let systemName: String
-    var tint: Color = OolongTheme.accent
+    var tint: Color = OolongTheme.accentText
 
     var body: some View {
         Image(systemName: systemName)

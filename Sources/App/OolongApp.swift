@@ -17,7 +17,9 @@ struct OolongApp: App {
                 .environmentObject(account)
                 .tint(AccentPalette.current)
                 .transaction { transaction in
-                    if settings.reduceMotion {
+                    // The app's own toggle and the system setting both count: a user
+                    // who turned on Reduce Motion system-wide gets it here too.
+                    if settings.reduceMotion || UIAccessibility.isReduceMotion {
                         transaction.animation = nil
                     }
                 }
@@ -70,6 +72,11 @@ struct RootView: View {
         }
         .onChange(of: router.selectedTab) { value in
             if tab != value { tab = value }
+        }
+        // Hiding 发现 while it is selected leaves a blank tab: the selection
+        // would point at a tab that no longer exists, so move back to 逛吧.
+        .onChange(of: settings.hideExplore) { value in
+            if value && tab == 1 { tab = 0 }
         }
     }
 

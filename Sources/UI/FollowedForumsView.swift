@@ -19,7 +19,7 @@ struct FollowedForumsView: View {
             if let signMessage {
                 Text(signMessage)
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(OolongTheme.accent)
+                    .foregroundStyle(OolongTheme.accentText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)

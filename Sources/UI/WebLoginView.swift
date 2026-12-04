@@ -13,6 +13,9 @@ struct WebLoginView: View {
 
     @State private var phase: Phase = .web
     @State private var handed = false
+    /// Whether the passport page is still loading: the sheet opens on a blank
+    /// web view otherwise, with nothing to show until the page arrives.
+    @State private var pageLoading = true
 
     init(notice: String? = nil) {
         self.notice = notice
@@ -28,12 +31,22 @@ struct WebLoginView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                PassportWebView { cookies in
-                    guard !handed else { return }
-                    handed = true
-                    logIn(cookies)
-                }
+                PassportWebView(
+                    onLoggedIn: { cookies in
+                        guard !handed else { return }
+                        handed = true
+                        logIn(cookies)
+                    },
+                    onLoading: { loading in pageLoading = loading }
+                )
                 .ignoresSafeArea(edges: .bottom)
+
+                if pageLoading && phase == .web {
+                    ProgressView()
+                        .controlSize(.large)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(OolongTheme.background)
+                }
 
                 if phase != .web {
                     Color.black.opacity(0.35).ignoresSafeArea()
@@ -42,12 +55,15 @@ struct WebLoginView: View {
             }
             .overlay(alignment: .top) {
                 if let notice, phase == .web {
+                    // Dark burnt-orange text on a pale orange tint: white text on
+                    // the orange fill was 2.2:1, and system orange text on white
+                    // is 2.2:1 too, so neither the fill nor the plain orange works.
                     Text(notice)
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(OolongTheme.warningText)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(Color.orange, in: Capsule())
+                        .background(Color.orange.opacity(0.12), in: Capsule())
                         .padding(.top, 8)
                 }
             }
@@ -81,10 +97,14 @@ struct WebLoginView: View {
                     phase = .web
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(OolongTheme.accentDeep)
             case .succeeded(let name, let avatar):
                 AvatarView(url: avatar, name: name, size: 64)
                 Text(name).font(.headline)
                 Text("登录成功").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                Button("完成") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(OolongTheme.accentDeep)
             }
         }
         .padding(24)
@@ -98,8 +118,13 @@ struct WebLoginView: View {
             do {
                 let session = try await account.completeLogin(cookies: cookies)
                 phase = .succeeded(name: session.displayName, avatar: session.portraitURL)
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                dismiss()
+                // Four seconds to read the success card, and no auto-dismiss at
+                // all while VoiceOver is running: the card's 完成 button is the
+                // way out then, so the note can always be re-read.
+                if !UIAccessibility.isVoiceOverRunning {
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    dismiss()
+                }
             } catch {
                 phase = .failed(error.localizedDescription)
             }
@@ -111,6 +136,9 @@ struct WebLoginView: View {
 /// to Tieba, and stops it there — LoginWebViewClient's job on Android.
 struct PassportWebView: UIViewRepresentable {
     let onLoggedIn: (LoginCookies) -> Void
+    /// Whether the page is still loading, so the caller can show a spinner
+    /// instead of a blank web view.
+    var onLoading: (Bool) -> Void = { _ in }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -125,22 +153,30 @@ struct PassportWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onLoggedIn: onLoggedIn) }
+    func makeCoordinator() -> Coordinator { Coordinator(onLoggedIn: onLoggedIn, onLoading: onLoading) }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let onLoggedIn: (LoginCookies) -> Void
+        private let onLoading: (Bool) -> Void
         private var reported = false
 
-        init(onLoggedIn: @escaping (LoginCookies) -> Void) {
+        init(onLoggedIn: @escaping (LoginCookies) -> Void, onLoading: @escaping (Bool) -> Void) {
             self.onLoggedIn = onLoggedIn
+            self.onLoading = onLoading
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            onLoading(true)
             check(webView, webView.url)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onLoading(false)
             check(webView, webView.url)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            onLoading(false)
         }
 
         private func check(_ webView: WKWebView, _ url: URL?) {

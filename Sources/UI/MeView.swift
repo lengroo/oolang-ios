@@ -4,6 +4,7 @@ import SwiftUI
 struct MeView: View {
     @EnvironmentObject private var account: AccountModel
     @State private var showLogin = false
+    @State private var showSignOutConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -142,7 +143,7 @@ struct MeView: View {
                                         Text(item.displayName)
                                         Spacer()
                                         if item.id == account.session?.id {
-                                            Image(systemName: "checkmark").foregroundStyle(OolongTheme.accent)
+                                            Image(systemName: "checkmark").foregroundStyle(OolongTheme.accentText)
                                         }
                                     }
                                 }
@@ -174,12 +175,17 @@ struct MeView: View {
                 if account.isSignedIn {
                     Section {
                         Button("退出登录", role: .destructive) {
-                            account.signOut()
+                            showSignOutConfirm = true
                         }
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("我的")
+            .confirmationDialog("退出登录？", isPresented: $showSignOutConfirm) {
+                Button("退出登录", role: .destructive) { account.signOut() }
+                Button("取消", role: .cancel) {}
+            }
             .sheet(isPresented: $showLogin) {
                 WebLoginView().environmentObject(account)
             }

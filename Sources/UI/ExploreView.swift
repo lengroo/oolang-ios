@@ -12,6 +12,7 @@ struct ExploreView: View {
     }
 
     @EnvironmentObject private var account: AccountModel
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var router = Router.shared
     @State private var tab: Tab = .recommend
@@ -49,7 +50,7 @@ struct ExploreView: View {
                     Section {
                         Text(toast)
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(OolongTheme.accent)
+                            .foregroundStyle(OolongTheme.accentText)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                             .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
@@ -58,7 +59,24 @@ struct ExploreView: View {
                     .listRowBackground(Color.clear)
                 }
 
-                if tab == .topics {
+                // Signed out on the 关注 tab: an inline note with a 登录 button,
+                // the way the home screen handles the same state. Tapping the tab
+                // used to throw a full login sheet up unasked.
+                if tab == .following && !account.isSignedIn {
+                    Section {
+                        EmptyHint(
+                            title: "登录后查看关注的吧",
+                            systemImage: "person.crop.circle",
+                            detail: "关注的人发的新帖会出现在这里"
+                        )
+                        Button("登录") { rowActions.showLogin = true }
+                            .buttonStyle(.borderedProminent)
+                            .tint(OolongTheme.accentDeep)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
+                    .listRowBackground(Color.clear)
+                } else if tab == .topics {
                     if topics.isEmpty && isLoading { LoadingRow() }
                     if topics.isEmpty && !isLoading && errorMessage == nil {
                         EmptyHint(title: "还没有话题", systemImage: "bubble.left.and.bubble.right", detail: "下拉刷新试试")
@@ -87,6 +105,11 @@ struct ExploreView: View {
             // blank until another tab was opened and switched back from.
             .task { if threads.isEmpty && topics.isEmpty { await reload() } }
             .onChange(of: tab) { _ in Task { await reload() } }
+            // Signing in while sitting on the 关注 tab loads it: the load is
+            // skipped while signed out, so nothing would appear otherwise.
+            .onChange(of: account.isSignedIn) { signedIn in
+                if signedIn && tab == .following { Task { await reload() } }
+            }
             .onChange(of: router.selectedTab) { value in
                 if value == 1, !threads.isEmpty, settings.feedAutoRefresh {
                     Task { await reload() }
@@ -208,7 +231,7 @@ struct ExploreView: View {
                 hasMore = result.page.hasMore && !fresh.isEmpty
                 page += 1
             case .following:
-                guard account.isSignedIn else { rowActions.showLogin = true; return }
+                guard account.isSignedIn else { return }
                 let result = try await ProtobufAPI.shared.userLike(pageTag: pageTag, lastRequestUnix: lastRequestUnix)
                 let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
                 threads.append(contentsOf: fresh)
@@ -256,10 +279,14 @@ struct ExploreView: View {
     }
 
     /// Shows a short note above the list, then clears it, so it never sits there.
+    /// Four seconds, not two: a two-second note can vanish before a VoiceOver user
+    /// finishes hearing it. While VoiceOver is running the note stays until the
+    /// next one or a navigation, so it can always be re-read.
     private func showToast(_ text: String) {
         toast = text
+        guard !voiceOverEnabled else { return }
         Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
             if toast == text { toast = nil }
         }
     }
@@ -279,6 +306,34 @@ struct ExploreRow: View {
     /// like button flipped the state away from what the server said.
     private var shownAgreeNum: Int {
         thread.agreeNum + (isLiked && !thread.hasAgree ? 1 : 0) - (!isLiked && thread.hasAgree ? 1 : 0)
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// The row's counts, without the spacer and the views label: at accessibility
+    /// text sizes the row stacks them vertically instead of truncating or
+    /// crowding them on one line.
+    @ViewBuilder
+    private var statsContent: some View {
+        Button(action: { onOpenThread?() }) {
+            StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        Button(action: { onAgree?() }) {
+            Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                .font(.caption2)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
+    }
+
+    private var viewsLabel: some View {
+        StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
+            .padding(.vertical, 6)
     }
 
     var body: some View {
@@ -311,26 +366,20 @@ struct ExploreRow: View {
             // list, the comment button opens it. Both are padded to a tappable
             // height with room above, so a tap aimed here cannot land on the
             // picture grid right above it and open the viewer instead.
-            HStack(spacing: 18) {
-                Button(action: { onOpenThread?() }) {
-                    StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    statsContent
+                    viewsLabel
                 }
-                .buttonStyle(.plain)
-                Button(action: { onAgree?() }) {
-                    Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.caption2)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+                .padding(.top, 2)
+            } else {
+                HStack(spacing: 18) {
+                    statsContent
+                    Spacer()
+                    viewsLabel
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(isLiked ? OolongTheme.accent : OolongTheme.secondaryText)
-                Spacer()
-                StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
-                    .padding(.vertical, 6)
+                .padding(.top, 2)
             }
-            .padding(.top, 2)
         }
         .padding(.vertical, OolongTheme.rowPadding)
     }

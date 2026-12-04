@@ -40,6 +40,15 @@ struct SearchView: View {
                             .submitLabel(.search)
                             .onSubmit { submit(keyword) }
                         if !keyword.isEmpty {
+                            Button {
+                                keyword = ""
+                                suggestions = []
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("清空搜索框")
                             Button("搜索") { submit(keyword) }
                                 .font(.footnote.weight(.semibold))
                                 .buttonStyle(.borderless)
@@ -66,8 +75,13 @@ struct SearchView: View {
                                     Image(systemName: "xmark")
                                         .font(.caption2)
                                         .foregroundStyle(OolongTheme.secondaryText)
+                                        // The glyph alone is about 11 pt to hit: pad
+                                        // it out to the 44 pt default control size.
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.borderless)
+                                .accessibilityLabel("删除搜索记录 \(word)")
                             }
                         }
                     } header: {
