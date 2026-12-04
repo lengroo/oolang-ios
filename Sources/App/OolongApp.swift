@@ -19,7 +19,7 @@ struct OolongApp: App {
                 .transaction { transaction in
                     // The app's own toggle and the system setting both count: a user
                     // who turned on Reduce Motion system-wide gets it here too.
-                    if settings.reduceMotion || UIAccessibility.isReduceMotion {
+                    if settings.reduceMotion || UIAccessibility.isReduceMotionEnabled {
                         transaction.animation = nil
                     }
                 }
