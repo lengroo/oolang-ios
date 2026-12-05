@@ -124,7 +124,7 @@ struct CountPill: View {
     var body: some View {
         if count > 0 {
             Text(count > 99 ? "99+" : "\(count)")
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
@@ -146,10 +146,12 @@ struct PreviewImageGrid: View {
                 .padding(.top, 2)
         } else if images.count > 1 {
             let shown = Array(images.prefix(3))
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: shown.count),
-                spacing: 4
-            ) {
+            // An HStack, not a LazyVGrid: the grid's flexible columns size
+            // from the content's ideal size, and a picture's natural size can
+            // inflate a cell past its column so it overlaps its neighbour.
+            // Upstream is a Row of equal weights; the HStack hands each cell
+            // an equal share, and aspectRatio(1) keeps it square.
+            HStack(spacing: 4) {
                 ForEach(shown.indices, id: \.self) { index in
                     // A Button, not a bare tap area: the cell sits inside the row's
                     // NavigationLink, and only a Button swallows the tap — onTapGesture

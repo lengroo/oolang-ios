@@ -146,8 +146,14 @@ struct ThreadSummary: Identifiable, Hashable {
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var previewImages: [RichContent] {
-        let fromText = abstracts.filter { $0.isImage }
-        return fromText.isEmpty ? media : fromText
+        // Upstream's feed card shows the thread's medias, not the abstract
+        // snippets: media carries the large and original copies plus real
+        // dimensions, while an abstract only carries the small src and no
+        // dimensions (Abstract.proto has no cdn/big/origin or width/height
+        // fields), so it renders small and blurry when stretched large.
+        // Fall back to the abstracts when the thread sent no media.
+        if !media.isEmpty { return media }
+        return abstracts.filter { $0.isImage }
     }
 }
 

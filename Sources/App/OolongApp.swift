@@ -93,13 +93,13 @@ struct RootView: View {
             // code cannot be dropped into this SwiftUI app): a glass pill with a
             // thin border, the selected tab in accent blue with no bubble behind
             // it, and a matching glass search circle.
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 HStack(spacing: 2) {
                     ForEach(tabs, id: \.index) { item in
                         tabButton(item)
                     }
                 }
-                .padding(6)
+                .padding(4)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 100, style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 1))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
@@ -114,7 +114,7 @@ struct RootView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(Color.primary)
-                        .frame(width: 60, height: 60)
+                        .frame(width: 64, height: 64)
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
@@ -179,16 +179,15 @@ struct RootView: View {
                     }
                 }
                 Text(item.label)
-                    .font(.system(size: 11, weight: active ? .semibold : .regular))
+                    .font(.system(size: 10, weight: active ? .semibold : .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(active ? OolongTheme.accent : Color.primary)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .frame(height: 56)
         }
-        // Equal-width buttons that fill the pill: the labels sit at the exact
-        // width boundary at 11 pt, so a content-sized button lets a semibold
-        // label wrap to two lines and the whole pill grows taller.
+        // Equal-width buttons that fill the pill: a content-sized button lets
+        // a semibold label wrap to two lines and the whole pill grows taller.
         .frame(maxWidth: .infinity)
         .buttonStyle(.plain)
         .accessibilityLabel(item.label)
