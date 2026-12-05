@@ -769,7 +769,11 @@ struct ThreadRowView: View {
             // font and line limit wrap the whole concatenation, or the prefix
             // would keep the default body size while the title is 16 bold.
             (
-                (thread.isGood ? Text("精 ").foregroundStyle(OolongTheme.accentText) : Text(""))
+                // foregroundColor, not foregroundStyle: the prefix is a Text inside a
+            // ternary that must stay a Text for the + concatenation, and the
+            // Text-returning foregroundStyle is iOS 17+. foregroundColor returns
+            // Text and works on iOS 16.
+            (thread.isGood ? Text("精 ").foregroundColor(OolongTheme.accentText) : Text(""))
                 + Text(thread.title.isEmpty ? "（无标题）" : thread.title)
             )
             .font(.system(size: 16, weight: .bold))
