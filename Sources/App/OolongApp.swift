@@ -89,14 +89,14 @@ struct RootView: View {
                 Color.clear.frame(height: 84)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 HStack(spacing: 2) {
                     ForEach(tabs, id: \.index) { item in
                         tabButton(item)
                     }
                 }
                 .padding(6)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                 // The active-state change must not animate the bar's layout:
                 // an animated font-weight change squeezes the buttons and the
@@ -107,15 +107,15 @@ struct RootView: View {
                     showSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 64, height: 64)
+                        .frame(width: 48, height: 48)
                         .background(OolongTheme.accentDeep, in: Circle())
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
                 }
                 .accessibilityLabel("搜索")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .padding(.bottom, 6)
         }
         .task {
@@ -179,7 +179,7 @@ struct RootView: View {
             .foregroundStyle(active ? Color.primary : OolongTheme.secondaryText)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(active ? OolongTheme.emphasisSoft : Color.clear, in: Capsule())
+            .background(active ? OolongTheme.emphasisSoft : Color.clear, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
         }
         // Equal-width buttons that fill the pill: the labels sit at the exact
         // width boundary at 11 pt, so a content-sized button lets a semibold

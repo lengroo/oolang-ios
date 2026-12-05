@@ -132,7 +132,13 @@ struct ForumHomeView: View {
                 // Visits recorded from other tabs (a forum opened from 动态
                 // or 搜索) land in UserDefaults; re-read them when coming
                 // back to 首页 so 最近逛过 is never stale.
-                if value == 0 { recents = ForumRecents.load() }
+                if value == 0 { refreshRecents() }
+            }
+            .onChange(of: path) { value in
+                // Popping back from a forum to the root does not change the
+                // tab, so the tab-change reload above never fires: re-read
+                // here, or 最近逛过 keeps showing the list from before the visit.
+                if value.isEmpty { refreshRecents() }
             }
         }
     }
@@ -365,11 +371,29 @@ struct ForumHomeView: View {
 
     // MARK: - Work
 
+    /// Re-reads 最近逛过 and fills in any missing avatar from the followed
+    /// list: visits recorded before build 11 carry no avatar, and the followed
+    /// list (JSON API) is the reliable source for them.
+    private func refreshRecents() {
+        var fresh = ForumRecents.load()
+        var changed = false
+        for i in fresh.indices {
+            if fresh[i].avatar?.isEmpty != false,
+               let avatar = followed.first(where: { $0.name == fresh[i].name })?.avatar,
+               !avatar.isEmpty {
+                fresh[i].avatar = avatar
+                changed = true
+            }
+        }
+        if changed { ForumRecents.save(fresh) }
+        recents = fresh
+    }
+
     private func open(_ name: String, avatar: String? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         ForumRecents.record(name: trimmed, avatar: avatar)
-        recents = ForumRecents.load()
+        refreshRecents()
         keyword = ""
         path.append(trimmed)
     }
@@ -414,6 +438,9 @@ struct ForumHomeView: View {
                 if !result.hasMore || page > 4 { break }
             } while true
             followed = collected
+            // The followed list is the reliable avatar source for visits
+            // recorded before build 11, which carry no avatar of their own.
+            refreshRecents()
             // An empty list is a real answer, not an error: it just means the
             // account follows nothing yet.
         } catch {
@@ -548,7 +575,7 @@ enum ForumRecents {
         var recents = load()
         let oldAvatar = recents.first { $0.name == name }?.avatar
         recents.removeAll { $0.name == name }
-        recents.insert(VisitedForum(name: name, avatar: avatar ?? oldAvatar), at: 0)
+        recents.insert(VisitedForum(name: name, avatar: (avatar?.isEmpty == false ? avatar : oldAvatar)), at: 0)
         if recents.count > 12 { recents.removeLast(recents.count - 12) }
         save(recents)
     }
