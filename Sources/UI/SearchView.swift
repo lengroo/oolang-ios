@@ -2,7 +2,10 @@ import SwiftUI
 
 /// Search: suggestions from c/s/searchSug, then the search pages (mo/q/search/thread, forum,
 /// user) as JSON, drawn natively.
+/// `onClose` is set when the page is opened from the floating search button instead of a
+/// tab: it adds a close button, since there is no tab to go back to.
 struct SearchView: View {
+    var onClose: (() -> Void)? = nil
     enum Kind: String, CaseIterable {
         case thread = "帖子"
         case forum = "吧"
@@ -137,6 +140,11 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .task { history = SearchHistory.shared.words }
             .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭", action: onClose)
+                    }
+                }
                 if submitted != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("回到历史") {

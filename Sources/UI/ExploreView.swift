@@ -1,14 +1,20 @@
 import SwiftUI
 
 /// 发现: the recommended feed (c/f/excellent/personalized), the threads of the users one follows
-/// (c/f/concern/userlike), the hot list (c/f/forum/hotThreadList) and the hot topics
-/// (c/f/recommend/topicList).
+/// (c/f/concern/userlike), and the hot page (c/f/forum/hotThreadList) as rankings, the way
+/// upstream draws it: hot topics, then ranked threads. The topics tab is gone — its list
+/// lives inside 热门 now.
 struct ExploreView: View {
     enum Tab: String, CaseIterable {
-        case recommend = "推荐"
         case following = "关注"
-        case hot = "热榜"
-        case topics = "话题"
+        case recommend = "推荐"
+        case hot = "热门"
+    }
+
+    /// How the hot thread ranking sorts: most views or most likes.
+    enum HotRankSort: String, CaseIterable {
+        case views = "浏览最多"
+        case likes = "点赞最多"
     }
 
     @EnvironmentObject private var account: AccountModel
@@ -28,18 +34,32 @@ struct ExploreView: View {
     @State private var dislikedThreadIds: Set<Int64> = []
     @State private var dislikedForumIds: Set<Int64> = []
     @State private var hasMore = true
+    @State private var hotRankSort: HotRankSort = .views
+    @State private var hotRankExpanded = false
     /// The like and open actions for this list's rows.
     @StateObject private var rowActions = ThreadRowActions()
+
+    /// The hot threads, ranked the way the picker says. The server returns one
+    /// list; the ranking is a client-side sort of it.
+    private var rankedHotThreads: [ThreadSummary] {
+        switch hotRankSort {
+        case .views: return threads.sorted { $0.viewNum > $1.viewNum }
+        case .likes: return threads.sorted { $0.agreeNum > $1.agreeNum }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Picker("分区", selection: $tab) {
-                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    HStack {
+                        Spacer()
+                        CapsuleTabRow(tabs: Tab.allCases, label: { $0.rawValue }, selection: $tab)
+                        Spacer()
                     }
-                    .pickerStyle(.segmented)
                     .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
 
                 if let errorMessage {
@@ -76,14 +96,8 @@ struct ExploreView: View {
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
                     .listRowBackground(Color.clear)
-                } else if tab == .topics {
-                    if topics.isEmpty && isLoading { LoadingRow() }
-                    if topics.isEmpty && !isLoading && errorMessage == nil {
-                        EmptyHint(title: "还没有话题", systemImage: "bubble.left.and.bubble.right", detail: "下拉刷新试试")
-                    }
-                    ForEach(topics) { topic in
-                        topicRow(topic)
-                    }
+                } else if tab == .hot {
+                    hotPage
                 } else {
                     if threads.isEmpty && isLoading { LoadingRow() }
                     if threads.isEmpty && !isLoading && errorMessage == nil && page > 0 {
@@ -92,13 +106,22 @@ struct ExploreView: View {
                     ForEach(threads) { thread in
                         threadRow(thread)
                     }
-                    if !threads.isEmpty && !isLoading && hasMore {
-                        LoadMoreButton { Task { await loadMore() } }
+                    if !threads.isEmpty {
+                        LoadMoreFooter(
+                            isLoading: isLoading,
+                            errorMessage: isLoading ? nil : errorMessage,
+                            retry: { Task { await loadMore() } }
+                        )
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     }
                 }
             }
-            .navigationTitle("发现")
-            .refreshable { await reload() }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(OolongTheme.background)
+            .refreshable { await reload(showRefreshToast: true) }
             // The first open always loads: the refresh setting only decides whether
             // coming back to this tab reloads it, never whether it loads at all.
             // Before this, turning "打开时刷新信息流" off left the recommend page
@@ -115,6 +138,11 @@ struct ExploreView: View {
                     Task { await reload() }
                 }
             }
+            .onChange(of: router.reselectCount) { _ in
+                if router.reselectedTab == 1 {
+                    Task { await reload() }
+                }
+            }
             .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
             .navigationDestination(isPresented: rowActions.isThreadPresented) {
                 if let thread = rowActions.selectedThread {
@@ -123,6 +151,100 @@ struct ExploreView: View {
             }
             .fullScreenCover(item: $viewerRequest) { request in
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
+            }
+        }
+    }
+
+    // MARK: - 热门 rankings
+
+    /// The hot page is rankings, not a post stream: hot topics with rank numbers,
+    /// then the hot threads ranked by views or likes. There is no forum ranking:
+    /// the server sends no forum ranks here, so that section does not exist yet.
+    @ViewBuilder
+    private var hotPage: some View {
+        if threads.isEmpty && topics.isEmpty && isLoading {
+            LoadingRow()
+        }
+        if threads.isEmpty && topics.isEmpty && !isLoading && errorMessage == nil {
+            EmptyHint(title: "这里还没有内容", systemImage: "tray", detail: "下拉刷新试试")
+        }
+        if !topics.isEmpty {
+            Section {
+                ForEach(Array(topics.prefix(10).enumerated()), id: \.element.id) { index, topic in
+                    NavigationLink {
+                        TopicDetailView(topic: topic)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text("\(index + 1)")
+                                .font(.headline.weight(.bold))
+                                .frame(width: 24, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(topic.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Text("\(topic.discussCount.abbreviated) 讨论")
+                                    .font(.caption2)
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            } header: {
+                Text("热议话题")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(OolongTheme.inset, in: Capsule())
+            }
+        }
+        if !threads.isEmpty {
+            Section {
+                Picker("帖子排行", selection: $hotRankSort) {
+                    ForEach(HotRankSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                ForEach(Array((hotRankExpanded ? rankedHotThreads : Array(rankedHotThreads.prefix(10))).enumerated()), id: \.element.id) { index, thread in
+                    NavigationLink {
+                        ThreadDetailView(thread: thread, forumName: thread.forumName)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text("\(index + 1)")
+                                .font(.headline.weight(.bold))
+                                .frame(width: 24, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(thread.title.isEmpty ? "（无标题）" : thread.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(hotRankSort == .views ? "\(thread.viewNum.abbreviated) 浏览" : "\(thread.agreeNum.abbreviated) 点赞")
+                                    .font(.caption2)
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                if rankedHotThreads.count > 10 {
+                    Button {
+                        hotRankExpanded.toggle()
+                    } label: {
+                        Text(hotRankExpanded ? "收起" : "展开其余 \(rankedHotThreads.count - 10) 条")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(OolongTheme.accentText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("帖子榜")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(OolongTheme.inset, in: Capsule())
             }
         }
     }
@@ -155,66 +277,48 @@ struct ExploreView: View {
                         }
                     }
                 },
-                onOpenThread: { rowActions.selectedThread = thread }
+                onOpenThread: { rowActions.selectedThread = thread },
+                onShare: {
+                    UIPasteboard.general.string = "https://tieba.baidu.com/p/\(thread.id)"
+                    showToast("链接已复制")
+                },
+                onCollect: {
+                    Task { await collect(thread) }
+                },
+                onDislike: { Task { await dislike(thread, reasonId: 1, extra: "") } },
+                onDislikeOption: { option in
+                    Task { await dislike(thread, reasonId: option.id, extra: option.extra) }
+                },
+                onBlockForum: { Task { await dislike(thread, reasonId: 7, extra: "fid") } },
+                showDislike: tab == .recommend
             )
         }
         .task {
             if thread.id == threads.last?.id { await loadMore() }
         }
-        .contextMenu {
-            if tab == .recommend {
-                if !thread.dislikeOptions.isEmpty {
-                    ForEach(thread.dislikeOptions, id: \.id) { option in
-                        Button(option.reason) { Task { await dislike(thread, reasonId: option.id, extra: option.extra) } }
-                    }
-                } else {
-                    Button("不感兴趣") { Task { await dislike(thread, reasonId: 1, extra: "") } }
-                    Button("屏蔽这个吧") { Task { await dislike(thread, reasonId: 7, extra: "fid") } }
-                }
-            }
-        }
+        .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
     }
 
-    /// One hot-topic row, kept out of `body` for the same reason as `threadRow`.
-    private func topicRow(_ topic: HotTopic) -> some View {
-        NavigationLink {
-            TopicDetailView(topic: topic)
-        } label: {
-            HStack(spacing: 10) {
-                PhotoImage(url: topic.pictureURL)
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(topic.name).font(.subheadline.weight(.medium))
-                    if !topic.description.isEmpty {
-                        Text(topic.description)
-                            .font(.caption)
-                            .foregroundStyle(OolongTheme.secondaryText)
-                            .lineLimit(2)
-                    }
-                    Text("\(topic.discussCount.abbreviated) 讨论")
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
-                }
-            }
-        }
-    }
-
-    private func reload() async {
+    private func reload(showRefreshToast: Bool = false) async {
         guard !isLoading else { return }
         page = 0
         hasMore = true
         threads = []
         topics = []
         pageTag = ""
+        hotRankExpanded = false
         await loadMore()
+        if showRefreshToast {
+            let count = threads.count + topics.count
+            if count > 0 { showToast("更新了 \(count) 条") }
+        }
     }
 
     private func loadMore() async {
         guard !isLoading else { return }
-        // The topics tab has no pages; the thread tabs stop when the server says so.
-        guard tab == .topics || hasMore else { return }
+        // The thread tabs stop when the server says so; the hot page is one list.
+        guard tab != .hot || threads.isEmpty else { return }
+        guard hasMore else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -228,7 +332,13 @@ struct ExploreView: View {
                         && !dislikedForumIds.contains(thread.forumId)
                 }
                 threads.append(contentsOf: fresh)
-                hasMore = result.page.hasMore && !fresh.isEmpty
+                // The recommend feed has no end: PersonalizedResponseData carries no
+                // page field at all (proto: only thread_list 2 and thread_personalized 7),
+                // so result.page is always PageInfo.first with hasMore false — trusting it
+                // stopped the feed after page 1. Upstream never reads a hasMore here either:
+                // its pager always asks for page + 1 and stops only when a page adds no new
+                // threads. Same rule here.
+                hasMore = !fresh.isEmpty
                 page += 1
             case .following:
                 guard account.isSignedIn else { return }
@@ -241,14 +351,31 @@ struct ExploreView: View {
                 page += 1
             case .hot:
                 let result = try await ProtobufAPI.shared.hotThreads(tabCode: "all")
-                let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
-                threads.append(contentsOf: fresh)
-                // The hot list is one list, not pages: asking again returns the same threads.
+                threads = result.threads.filter { thread in
+                    !dislikedThreadIds.contains(thread.id)
+                        && !dislikedForumIds.contains(thread.forumId)
+                }
+                topics = result.topics
                 hasMore = false
                 page += 1
-            case .topics:
-                topics = try await ProtobufAPI.shared.topics()
             }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Collects the thread from the card menu. Liking and collecting both need the
+    /// thread's first floor, which the feed does not always send; without it the
+    /// thread opens, where the first floor is known.
+    private func collect(_ thread: ThreadSummary) async {
+        guard account.isSignedIn else { rowActions.showLogin = true; return }
+        guard thread.firstPostId != 0 else {
+            rowActions.selectedThread = thread
+            return
+        }
+        do {
+            try await FormAPI.shared.addStore(threadId: thread.id, postId: thread.firstPostId)
+            showToast("已收藏")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -292,7 +419,9 @@ struct ExploreView: View {
     }
 }
 
-/// A row of the explore feeds: forum name, title, preview, counts.
+/// A row of the explore feeds, the way upstream draws a feed card: the author up top
+/// with the time and a ⋮ menu, then the title and preview, then the pictures, then an
+/// action row that starts with the forum chip and runs 分享 / 回复 / 点赞.
 struct ExploreRow: View {
     let thread: ThreadSummary
     var onOpenImage: ((Int) -> Void)?
@@ -301,6 +430,12 @@ struct ExploreRow: View {
     var isLiked: Bool = false
     var onAgree: (() -> Void)?
     var onOpenThread: (() -> Void)?
+    var onShare: (() -> Void)?
+    var onCollect: (() -> Void)?
+    var onDislike: (() -> Void)?
+    var onDislikeOption: ((DislikeOption) -> Void)?
+    var onBlockForum: (() -> Void)?
+    var showDislike: Bool = false
 
     /// The like count as shown: the server's number, moved by one when this row's
     /// like button flipped the state away from what the server said.
@@ -308,79 +443,109 @@ struct ExploreRow: View {
         thread.agreeNum + (isLiked && !thread.hasAgree ? 1 : 0) - (!isLiked && thread.hasAgree ? 1 : 0)
     }
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    /// The row's counts, without the spacer and the views label: at accessibility
-    /// text sizes the row stacks them vertically instead of truncating or
-    /// crowding them on one line.
-    @ViewBuilder
-    private var statsContent: some View {
-        Button(action: { onOpenThread?() }) {
-            StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        Button(action: { onAgree?() }) {
-            Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                .font(.caption2)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
-    }
-
-    private var viewsLabel: some View {
-        StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
-            .padding(.vertical, 6)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                if !thread.forumName.isEmpty {
-                    ForumChip(name: thread.forumName)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 if let author = thread.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 24, ring: true)
-                    Text(author.displayName)
-                        .font(.caption.weight(.semibold))
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 36, ring: true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(author.displayName)
+                            .font(.system(size: 14, weight: .medium))
+                            .lineLimit(1)
+                        // The feed sends no last-reply time, only the post time, so
+                        // the time under the name is when the thread was posted.
+                        Text(thread.createdDate.relativeDescription)
+                            .font(.system(size: 12))
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                } else {
+                    Text(thread.createdDate.relativeDescription)
+                        .font(.system(size: 12))
+                        .foregroundStyle(OolongTheme.secondaryText)
                 }
-                Text(thread.createdDate.relativeDescription)
-                    .font(.caption2)
-                    .foregroundStyle(OolongTheme.secondaryText)
                 Spacer()
+                Menu {
+                    Button {
+                        onCollect?()
+                    } label: {
+                        Label("收藏", systemImage: "bookmark")
+                    }
+                    ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        onShare?()
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                    if showDislike {
+                        Divider()
+                        if !thread.dislikeOptions.isEmpty {
+                            ForEach(thread.dislikeOptions, id: \.id) { option in
+                                Button(option.reason) { onDislikeOption?(option) }
+                            }
+                        } else {
+                            Button("不感兴趣") { onDislike?() }
+                            Button("屏蔽这个吧") { onBlockForum?() }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("更多操作")
             }
+
             Text(thread.title.isEmpty ? "（无标题）" : thread.title)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 16, weight: .bold))
                 .lineLimit(2)
             if !thread.previewText.isEmpty {
                 Text(thread.previewText)
-                    .font(.footnote)
-                    .foregroundStyle(OolongTheme.secondaryText)
+                    .font(.system(size: 15))
                     .lineLimit(3)
             }
             PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
-            // Real buttons, not labels: the like button likes the thread from the
-            // list, the comment button opens it. Both are padded to a tappable
-            // height with room above, so a tap aimed here cannot land on the
-            // picture grid right above it and open the viewer instead.
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
-                    statsContent
-                    viewsLabel
+
+            // The action row, in upstream's order: the forum chip on the left, then
+            // 分享 / 回复 / 点赞. A zero count shows the word, not a zero.
+            HStack(spacing: 18) {
+                if !thread.forumName.isEmpty {
+                    // The feed sends no forum avatar, so the chip is text only: the
+                    // name with its 吧 suffix, 13pt medium, on the inset surface.
+                    Text("\(thread.forumName)吧")
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .frame(minHeight: 28)
+                        .background(OolongTheme.inset, in: Capsule())
+                        .foregroundStyle(Color.primary)
                 }
-                .padding(.top, 2)
-            } else {
-                HStack(spacing: 18) {
-                    statsContent
-                    Spacer()
-                    viewsLabel
+                Spacer()
+                ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
                 }
-                .padding(.top, 2)
+                .buttonStyle(.plain)
+                Button(action: { onOpenThread?() }) {
+                    Label(thread.replyNum > 0 ? thread.replyNum.abbreviated : "回复", systemImage: "bubble.right")
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
+                .buttonStyle(.plain)
+                Button(action: { onAgree?() }) {
+                    Label(shownAgreeNum > 0 ? shownAgreeNum.abbreviated : "点赞", systemImage: isLiked ? "heart.fill" : "heart")
+                        .font(.caption2)
+                        .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
+                }
+                .buttonStyle(.plain)
             }
+            .padding(.top, 2)
         }
-        .padding(.vertical, OolongTheme.rowPadding)
+        .padding(.vertical, 8)
     }
 }

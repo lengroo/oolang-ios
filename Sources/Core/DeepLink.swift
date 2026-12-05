@@ -72,6 +72,10 @@ final class Router: ObservableObject {
 
     @Published var pending: DeepLink?
     @Published var selectedTab = 0
+    /// Tapping the tab that is already selected: the tab that was tapped and a
+    /// counter that ticks each time, so the current feed can reload on it.
+    @Published var reselectCount = 0
+    @Published var reselectedTab = 0
     /// The forum the 逛吧 tab should open, and the thread it should push after it.
     @Published var forumToOpen: String?
     @Published var threadToOpen: Int64?
@@ -89,7 +93,7 @@ final class Router: ObservableObject {
             threadToOpen = tid
             selectedTab = 0
         case .user:
-            selectedTab = 4
+            selectedTab = 3
         }
     }
 }

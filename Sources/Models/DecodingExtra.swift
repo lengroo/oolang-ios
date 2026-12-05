@@ -410,11 +410,14 @@ extension PbDecode {
         return topics
     }
     // MARK: - 推荐流 c/f/excellent/personalized
-    /// PersonalizedResponseData: feed_thread_list 30, thread_list 7, page 3.
+    /// PersonalizedResponseData: thread_list 2, thread_personalized 7.
+    /// It carries NO page field, so the returned page is always PageInfo.first:
+    /// callers must not read hasMore from it (the recommend feed ends only when
+    /// a page adds no new threads, the way upstream's pager works).
     static func recommendPage(_ bytes: [UInt8]) -> (threads: [ThreadSummary], page: PageInfo) {
         var reader = ProtoReader(bytes)
         var threads: [ThreadSummary] = []
-        var page = PageInfo.first
+        let page = PageInfo.first
         var options: [Int64: [DislikeOption]] = [:]
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
@@ -422,7 +425,6 @@ extension PbDecode {
                 while let nested = inner.nextTag() {
                     switch (nested.field, nested.wire) {
                     case (2, .lengthDelimited): threads.append(thread(inner.readBytes()))
-                    case (3, .lengthDelimited): page = self.page(inner.readBytes())
                     case (7, .lengthDelimited):
                         // ThreadPersonalized: tid 1, dislikeResource 5.
                         var personalized = ProtoReader(inner.readBytes())

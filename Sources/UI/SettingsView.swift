@@ -8,6 +8,7 @@ struct SettingsView: View {
 
     @State private var cacheSize: String = "计算中…"
     @State private var showClearConfirm = false
+    @State private var showSignOutConfirm = false
     @State private var cleared = false
     @State private var signing = false
     @State private var signNotice: String?
@@ -56,6 +57,11 @@ struct SettingsView: View {
                         }
                         .tag(choice.rawValue)
                     }
+                }
+                Picker("外观", selection: $settings.appearance) {
+                    Text("跟随系统").tag(0)
+                    Text("浅色").tag(1)
+                    Text("深色").tag(2)
                 }
                 Toggle("减少动效", isOn: $settings.reduceMotion)
             } header: {
@@ -123,11 +129,26 @@ struct SettingsView: View {
             } footer: {
                 Text("Oolong 的非官方 iOS 移植，协议层与安卓端一致。")
             }
+
+            // Upstream has no sign-out on the account page; it lives here.
+            if account.isSignedIn {
+                Section {
+                    Button("退出登录", role: .destructive) {
+                        showSignOutConfirm = true
+                    }
+                } header: {
+                    Text("账号")
+                }
+            }
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .tint(OolongTheme.accent)
         .task { await measureCache() }
+        .confirmationDialog("退出登录？", isPresented: $showSignOutConfirm) {
+            Button("退出登录", role: .destructive) { account.signOut() }
+            Button("取消", role: .cancel) {}
+        }
         .confirmationDialog("清理图片缓存？", isPresented: $showClearConfirm) {
             Button("清理", role: .destructive) {
                 Task { await clearCache() }

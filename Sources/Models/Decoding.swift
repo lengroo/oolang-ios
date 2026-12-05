@@ -12,6 +12,12 @@ enum PbDecode {
         var nameShow = ""
         var portrait = ""
         var level = 0
+        var concernNum = 0
+        var fansNum = 0
+        var postNum = 0
+        var threadNum = 0
+        var myLikeNum = 0
+        var intro = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (2, .varint): id = reader.readInt64()
@@ -19,11 +25,20 @@ enum PbDecode {
             case (4, .lengthDelimited): nameShow = reader.readString()
             case (5, .lengthDelimited): portrait = reader.readString()
             case (23, .varint): level = Int(reader.readInt32())
+            // User.proto: fans_num 30, concern_num 31, my_like_num 33,
+            // post_num 37, thread_num 87, intro 34. Only the profile and getuserinfo
+            // responses send them; list authors leave them at zero.
+            case (30, .varint): fansNum = Int(reader.readInt32())
+            case (31, .varint): concernNum = Int(reader.readInt32())
+            case (33, .varint): myLikeNum = Int(reader.readInt32())
+            case (34, .lengthDelimited): intro = reader.readString()
+            case (37, .varint): postNum = Int(reader.readInt32())
+            case (87, .varint): threadNum = Int(reader.readInt32())
             default: reader.skip(tag.wire)
             }
         }
         if id == 0 && name.isEmpty { return nil }
-        return TiebaUser(id: id, name: name, nameShow: nameShow, portrait: portrait, level: level)
+        return TiebaUser(id: id, name: name, nameShow: nameShow, portrait: portrait, level: level, concernNum: concernNum, fansNum: fansNum, postNum: postNum, threadNum: threadNum, myLikeNum: myLikeNum, intro: intro)
     }
 
     // MARK: - Content
@@ -371,6 +386,9 @@ enum PbDecode {
         var floor = 0
         var author: TiebaUser?
         var authorId: Int64 = 0
+        var agreeNum = 0
+        var hasAgree = false
+        var location = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readUInt64()
@@ -379,12 +397,15 @@ enum PbDecode {
             case (4, .varint): authorId = reader.readInt64()
             case (6, .varint): floor = Int(reader.readUInt32())
             case (7, .lengthDelimited): author = user(reader.readBytes())
+            case (9, .lengthDelimited): (agreeNum, hasAgree) = agreeInfo(reader.readBytes())
+            case (10, .lengthDelimited): location = lbsName(reader.readBytes())
             default: reader.skip(tag.wire)
             }
         }
         return SubPostModel(
             id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
-            author: author ?? users[authorId]
+            author: author ?? users[authorId], agreeNum: agreeNum,
+            hasAgree: hasAgree, location: location
         )
     }
 
@@ -400,6 +421,35 @@ enum PbDecode {
             }
         }
         return out
+    }
+
+    /// tieba.Agree: agreeNum 1, hasAgree 2.
+    private static func agreeInfo(_ bytes: [UInt8]) -> (num: Int, agreed: Bool) {
+        var reader = ProtoReader(bytes)
+        var num = 0
+        var agreed = false
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): num = Int(reader.readUInt32())
+            case (2, .varint): agreed = reader.readUInt32() != 0
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (num, agreed)
+    }
+
+    /// tieba.Lbs: the displayed IP location is name 3.
+    private static func lbsName(_ bytes: [UInt8]) -> String {
+        var reader = ProtoReader(bytes)
+        var name = ""
+        while let tag = reader.nextTag() {
+            if tag.field == 3, tag.wire == .lengthDelimited {
+                name = reader.readString()
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+        return name
     }
 
     /// tieba.Agree: agreeNum 1, hasAgree 2.
@@ -429,12 +479,14 @@ enum PbDecode {
         var threadId: Int64 = 0
         var video: TiebaVideo?
         var hasAgree = false
+        var location = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readUInt64()
             case (3, .varint): floor = Int(reader.readUInt32())
             case (4, .varint): time = Int(reader.readUInt32())
             case (5, .lengthDelimited): contents.append(richContent(reader.readBytes()))
+            case (7, .lengthDelimited): location = lbsName(reader.readBytes())
             case (13, .varint): subPostNumber = Int(reader.readUInt32())
             case (15, .lengthDelimited): subs = subPosts(reader.readBytes(), users: users)
             case (19, .varint): authorId = reader.readInt64()
@@ -448,7 +500,7 @@ enum PbDecode {
         return PostModel(
             id: Int64(bitPattern: id), floor: floor, time: time, contents: contents,
             author: author ?? users[authorId], subPostNumber: subPostNumber, subPosts: subs,
-            hasAgree: hasAgree, threadId: threadId, video: video
+            hasAgree: hasAgree, threadId: threadId, video: video, location: location
         )
     }
 

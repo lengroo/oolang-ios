@@ -13,6 +13,7 @@ struct ThreadDetailView: View {
     @State private var posts: [PostModel] = []
     @State private var threadInfo: ThreadSummary?
     @State private var page = 0
+    @State private var totalPages = 1
     @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -52,6 +53,9 @@ struct ThreadDetailView: View {
     @State private var showJump = false
     @State private var jumpText = ""
     @State private var following = false
+    /// The server's like state for the thread itself, overridable by a tap. A tap
+    /// toggles it locally and tells the server; the next reload re-reads it.
+    @State private var threadLikedOverride: Bool?
 
     init(thread: ThreadSummary, forumName: String) {
         self.thread = thread
@@ -61,114 +65,171 @@ struct ThreadDetailView: View {
     private var current: ThreadSummary { threadInfo ?? thread }
     private var forumId: Int64 { current.forumId }
     private var isOwnThread: Bool { current.author?.id == account.session?.uidValue }
+    /// The first post, when it has loaded. The header renders it as the opening
+    /// post, so the list below starts at the second floor instead of repeating it.
+    private var opPost: PostModel? { posts.first { $0.floor == 1 } }
+    private var floors: [PostModel] { posts.filter { $0.floor != 1 } }
+    private var isThreadLiked: Bool { threadLikedOverride ?? current.hasAgree }
+    /// The thread's like count, adjusted by a tap until the next reload re-reads it.
+    private var shownThreadAgreeNum: Int {
+        current.agreeNum + (isThreadLiked ? 1 : 0) - (current.hasAgree ? 1 : 0)
+    }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                header
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    headerTop
 
-                if let poll = current.poll {
-                    PollView(
-                        poll: poll,
-                        threadId: current.id,
-                        forumId: forumId,
-                        onNeedLogin: { sheet = .login },
-                        onVoted: { await reload() }
-                    )
-                }
-
-                if let errorMessage {
-                    ErrorBanner(message: errorMessage) { Task { await reload() } }
-                        .padding(.vertical, 8)
-                }
-                if let toast {
-                    Text(toast)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(OolongTheme.accentText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
-                        .padding(.horizontal, OolongTheme.padding)
-                        .padding(.vertical, 6)
-                }
-
-                ForEach(posts) { post in
-                    PostCell(
-                        post: post,
-                        isAgreed: agreedPosts.contains(post.id),
-                        expandedSubPosts: expanded[post.id],
-                        isLoadingFloor: loadingFloor == post.id,
-                        canDelete: post.author?.id == account.session?.uidValue || isOwnThread,
-                        onExpand: { Task { await expandFloor(post) } },
-                        onReply: {
-                            guard account.isSignedIn else { sheet = .login; return }
-                            sheet = .composer(replyTo: post)
-                        },
-                        onAgree: { Task { await agree(post) } },
-                        onDelete: { confirmDelete = post },
-                        onOpenImage: { index in
-                            // The viewer pages through every picture the thread has
-                            // loaded so far, not just this post's, as the thread's
-                            // own picture page does.
-                            let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
-                            viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index, threadId: current.id, forumId: forumId, loadReplies: settings.viewerLoadsReplyImages, loadSubReplies: settings.viewerLoadsSubReplyImages)
-                        },
-                        onOpenSubImage: { images, index in
-                            viewerRequest = ViewerRequest(images: images, startIndex: index)
-                        },
-                        onOpenVideo: { video in
-                            playingVideo = video
-                        },
-                        showMedia: !settings.hideMedia
-                    )
-                    .task {
-                        if post.id == posts.last?.id { await loadMore() }
+                    if let op = opPost {
+                        opBody(op)
                     }
-                }
 
-                if posts.isEmpty && !isLoading && errorMessage == nil {
-                    EmptyHint(
-                        title: "这里还没有楼层",
-                        systemImage: "text.bubble",
-                        detail: "下拉可以刷新"
-                    )
-                    .listRowSeparator(.hidden)
-                }
+                    if let poll = current.poll {
+                        PollView(
+                            poll: poll,
+                            threadId: current.id,
+                            forumId: forumId,
+                            onNeedLogin: { sheet = .login },
+                            onVoted: { await reload() }
+                        )
+                    }
 
-                if hasMore {
-                    if isLoading {
-                        LoadingRow()
-                    } else {
-                        LoadMoreButton(label: "加载更多楼层") { Task { await loadMore() } }
+                    if opPost != nil {
+                        actionPills
+                    }
+
+                    if let errorMessage {
+                        ErrorBanner(message: errorMessage) { Task { await reload() } }
+                            .padding(.vertical, 8)
+                    }
+                    if let toast {
+                        Text(toast)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(OolongTheme.accentText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                             .padding(.horizontal, OolongTheme.padding)
-                            .padding(.vertical, 16)
+                            .padding(.vertical, 6)
                     }
-                } else if !posts.isEmpty {
-                    Text("没有更多了").font(.caption).foregroundStyle(OolongTheme.secondaryText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 20)
+
+                    if !posts.isEmpty {
+                        replyHeaderRow
+                    }
+
+                    if posts.isEmpty && isLoading {
+                        // The first load is a full-page spinner, not an inline row.
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 400)
+                    }
+
+                    ForEach(floors) { post in
+                        PostCell(
+                            post: post,
+                            agreedPosts: agreedPosts,
+                            isOriginalPoster: post.author?.id == current.author?.id && current.author != nil,
+                            expandedSubPosts: expanded[post.id],
+                            isLoadingFloor: loadingFloor == post.id,
+                            canDelete: post.author?.id == account.session?.uidValue || isOwnThread,
+                            onExpand: { Task { await expandFloor(post) } },
+                            onReply: {
+                                guard account.isSignedIn else { sheet = .login; return }
+                                sheet = .composer(replyTo: post)
+                            },
+                            onAgree: { Task { await agree(post) } },
+                            onAgreeSub: { sub in Task { await agreeSub(sub) } },
+                            onDelete: { confirmDelete = post },
+                            onOpenImage: { index in
+                                // The viewer pages through every picture the thread has
+                                // loaded so far, not just this post's, as the thread's
+                                // own picture page does.
+                                let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
+                                viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index, threadId: current.id, forumId: forumId, loadReplies: settings.viewerLoadsReplyImages, loadSubReplies: settings.viewerLoadsSubReplyImages)
+                            },
+                            onOpenSubImage: { images, index in
+                                viewerRequest = ViewerRequest(images: images, startIndex: index)
+                            },
+                            onOpenVideo: { video in
+                                playingVideo = video
+                            },
+                            showMedia: !settings.hideMedia
+                        )
+                        .task {
+                            if post.id == floors.last?.id { await loadMore() }
+                        }
+                    }
+
+                    if posts.isEmpty && !isLoading && errorMessage == nil {
+                        EmptyHint(
+                            title: "这里还没有楼层",
+                            systemImage: "text.bubble",
+                            detail: "下拉可以刷新"
+                        )
+                        .listRowSeparator(.hidden)
+                    }
+
+                    if !posts.isEmpty {
+                        if isLoading {
+                            LoadMoreFooter(isLoading: true)
+                        } else if let errorMessage {
+                            LoadMoreFooter(errorMessage: errorMessage, retry: { Task { await loadMore() } })
+                        } else if !hasMore {
+                            LoadMoreFooter()
+                        }
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    // The reply capsule floats above the tab bar; the list needs room
+                    // to scroll its last floor above it (the tab bar's own 84 pt inset
+                    // covers the pill, this covers the capsule).
+                    Color.clear.frame(height: settings.hideReply ? 0 : 80)
                 }
             }
+            .background(OolongTheme.background)
+
+            if !settings.hideReply {
+                replyCapsule
+            }
         }
-        .background(OolongTheme.background)
-        .navigationTitle(current.title.isEmpty ? forumName : current.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                NavigationLink {
+                    ForumThreadListView(forumName: current.forumName)
+                } label: {
+                    HStack(spacing: 6) {
+                        AvatarView(url: nil, name: current.forumName, size: 28, ring: true)
+                        Text(current.forumName)
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await threadAgree() }
+                } label: {
+                    Label(
+                        shownThreadAgreeNum > 0 ? shownThreadAgreeNum.abbreviated : "",
+                        systemImage: isThreadLiked ? "heart.fill" : "heart"
+                    )
+                    .foregroundStyle(isThreadLiked ? OolongTheme.accentText : Color.primary)
+                }
+                .accessibilityLabel("给主题点赞")
+                .accessibilityValue(isThreadLiked ? "已点赞" : "未点赞")
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Toggle("只看楼主", isOn: $onlyAuthor)
                     Button {
                         jumpText = String(page + 1)
                         showJump = true
                     } label: {
-                        Label("跳到第 \(page + 1) 页", systemImage: "arrow.up.arrow.down.circle")
+                        Label("跳转页", systemImage: "arrow.up.arrow.down.circle")
                     }
-                    Picker("排序", selection: $sortType) {
-                        Text("正序").tag(0)
-                        Text("倒序").tag(1)
-                        Text("热门").tag(2)
-                    }
-                    Divider()
                     Button {
                         Task { await toggleStore() }
                     } label: {
@@ -226,19 +287,6 @@ struct ThreadDetailView: View {
                 }
                 .accessibilityLabel("更多操作")
             }
-
-            if !settings.hideReply {
-                ToolbarItem(placement: .bottomBar) {
-                    Button {
-                        guard account.isSignedIn else { sheet = .login; return }
-                        sheet = .composer(replyTo: nil)
-                    } label: {
-                        Label("回复", systemImage: "square.and.pencil")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(OolongTheme.accentDeep)
-                }
-            }
         }
         .refreshable { await reload() }
         .task {
@@ -251,13 +299,15 @@ struct ThreadDetailView: View {
         }
         .onChange(of: sortType) { _ in Task { await reload() } }
         .onChange(of: onlyAuthor) { _ in Task { await reload() } }
-        .alert("跳到第几页", isPresented: $showJump) {
+        .alert("跳转页", isPresented: $showJump) {
             TextField("页码", text: $jumpText)
                 .keyboardType(.numberPad)
             Button("跳转") {
                 Task { await jumpToPage(Int(jumpText) ?? 1) }
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("当前第 \(page + 1) 页，共 \(totalPages) 页")
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -303,20 +353,20 @@ struct ThreadDetailView: View {
         }
     }
 
-    private var header: some View {
+    /// The title and author, with no forum chip and no stats row: the forum lives
+    /// in the top bar, and the counts live in the reply header and the pills below.
+    private var headerTop: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !current.forumName.isEmpty {
-                ForumChip(name: current.forumName)
-            }
             Text(current.title.isEmpty ? "（无标题）" : current.title)
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 22, weight: .bold))
             HStack(spacing: 8) {
                 if let author = current.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 32, ring: true)
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 28, ring: true)
                     Text(author.displayName)
-                        .font(.subheadline.weight(.medium))
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
                     if author.level > 0 {
-                        TagBadge(text: "Lv.\(author.level)", tint: OolongTheme.secondaryText)
+                        TagBadge(text: "Lv.\(author.level)", tint: OolongTheme.accentText)
                     }
                 }
                 Text(current.createdDate.relativeDescription)
@@ -324,18 +374,154 @@ struct ThreadDetailView: View {
                     .foregroundStyle(OolongTheme.secondaryText)
                 Spacer()
             }
-            HStack(spacing: 14) {
-                StatLabel(systemName: "eye", text: current.viewNum.abbreviated)
-                StatLabel(systemName: "bubble.right", text: current.replyNum.abbreviated)
-                StatLabel(systemName: "hand.thumbsup", text: current.agreeNum.abbreviated)
-            }
         }
         .padding(OolongTheme.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(OolongTheme.card)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(OolongTheme.separator).frame(height: 0.5)
+    }
+
+    /// The opening post's body, rendered once here. The list below starts at the
+    /// second floor, so the opener is never shown twice.
+    private func opBody(_ op: PostModel) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            EmoticonText(contents: op.contents, font: .system(size: 17))
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = op.text
+                    } label: {
+                        Label("复制文字", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        UIPasteboard.general.string = "https://tieba.baidu.com/p/\(op.threadId)/p/\(op.id)"
+                    } label: {
+                        Label("复制楼层链接", systemImage: "link")
+                    }
+                }
+            if !settings.hideMedia {
+                if let video = op.video, video.playURL != nil {
+                    VideoCard(video: video, maxWidth: 260) {
+                        playingVideo = video
+                    }
+                }
+                ForEach(op.images) { image in
+                    ContentImageView(
+                        content: image,
+                        siblings: op.images,
+                        fullWidth: true,
+                        onOpen: { index in
+                            let before = posts.prefix(while: { $0.id != op.id }).flatMap { $0.images }.count
+                            viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index, threadId: current.id, forumId: forumId, loadReplies: settings.viewerLoadsReplyImages, loadSubReplies: settings.viewerLoadsSubReplyImages)
+                        }
+                    )
+                }
+            } else if op.video != nil || !op.images.isEmpty {
+                Text("媒体已按设置隐藏")
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
+            }
         }
+        .padding(.horizontal, OolongTheme.padding)
+        .padding(.vertical, 8)
+    }
+
+    /// 点赞 / 收藏 / 分享, as inset capsules under the opening post (and its poll).
+    private var actionPills: some View {
+        HStack(spacing: 8) {
+            pillButton(
+                icon: isThreadLiked ? "heart.fill" : "heart",
+                text: shownThreadAgreeNum > 0 ? shownThreadAgreeNum.abbreviated : "点赞",
+                filled: isThreadLiked
+            ) {
+                Task { await threadAgree() }
+            }
+            .accessibilityLabel("给主题点赞")
+            .accessibilityValue(isThreadLiked ? "已点赞" : "未点赞")
+            pillButton(
+                icon: stored ? "star.fill" : "star",
+                text: stored ? "已收藏" : "收藏",
+                filled: stored
+            ) {
+                Task { await toggleStore() }
+            }
+            ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
+                pillLabel(icon: "square.and.arrow.up", text: "分享", filled: false)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, OolongTheme.padding)
+        .padding(.vertical, 8)
+    }
+
+    private func pillButton(icon: String, text: String, filled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            pillLabel(icon: icon, text: text, filled: filled)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pillLabel(icon: String, text: String, filled: Bool) -> some View {
+        Label(text, systemImage: icon)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(filled ? OolongTheme.accentText : Color.primary)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(OolongTheme.inset, in: Capsule())
+    }
+
+    /// The reply count, the sort menu, and the 全部 / 只看楼主 switch, above the floors.
+    private var replyHeaderRow: some View {
+        HStack(spacing: 12) {
+            Text("回复 \(current.replyNum.abbreviated)")
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Menu {
+                Picker("排序", selection: $sortType) {
+                    Text("正序").tag(0)
+                    Text("倒序").tag(1)
+                    Text("热门").tag(2)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(sortType == 0 ? "正序" : sortType == 1 ? "倒序" : "热门")
+                    Image(systemName: "chevron.up.chevron.down")
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(OolongTheme.secondaryText)
+            }
+            Picker("范围", selection: $onlyAuthor) {
+                Text("全部").tag(false)
+                Text("只看楼主").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 160)
+        }
+        .padding(.horizontal, OolongTheme.padding)
+        .padding(.vertical, 10)
+    }
+
+    /// The floating reply capsule, above the tab bar. It replaces the old bottom-bar
+    /// button, which the floating tab bar would have covered.
+    private var replyCapsule: some View {
+        Button {
+            guard account.isSignedIn else { sheet = .login; return }
+            sheet = .composer(replyTo: nil)
+        } label: {
+            HStack(spacing: 10) {
+                AvatarView(url: account.user?.portraitURL, name: account.user?.displayName ?? "我", size: 28, ring: true)
+                Text("回复本帖")
+                    .font(.subheadline)
+                    .foregroundStyle(OolongTheme.secondaryText)
+                Spacer()
+                Image(systemName: "square.and.pencil")
+                    .foregroundStyle(OolongTheme.accentText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 100)
     }
 
     /// Walks the pages up to the one asked for, so a long thread can be skipped into.
@@ -355,6 +541,7 @@ struct ThreadDetailView: View {
     private func reload() async {
         guard !isLoading else { return }
         page = 0
+        totalPages = 1
         posts = []
         hasMore = true
         await loadMore(refresh: true)
@@ -376,12 +563,15 @@ struct ThreadDetailView: View {
                 refresh: refresh && next == 1
             )
             if let thread = result.thread, thread.id != 0 { threadInfo = thread }
+            totalPages = max(1, result.page.totalPage)
             let fresh = result.posts.filter { post in !posts.contains { $0.id == post.id } }
             posts.append(contentsOf: fresh)
             // The server says which floors this account already liked, so the mark survives a
-            // relaunch instead of starting blank every time.
-            for post in fresh where post.hasAgree {
-                agreedPosts.insert(post.id)
+            // relaunch instead of starting blank every time. The replies under a floor
+            // carry the same mark.
+            for post in fresh {
+                if post.hasAgree { agreedPosts.insert(post.id) }
+                for sub in post.subPosts where sub.hasAgree { agreedPosts.insert(sub.id) }
             }
             page = next
             if next == 1 { ThreadHistory.record(thread: current, forumName: forumName) }
@@ -456,11 +646,14 @@ struct ThreadDetailView: View {
                 previewIds: post.subPosts.map { $0.id }
             )
             expanded[post.id] = result.posts
+            for sub in result.posts where sub.hasAgree { agreedPosts.insert(sub.id) }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
+    /// Likes or unlikes one floor. A reply under a floor goes through the same
+    /// endpoint with its own post id.
     private func agree(_ post: PostModel) async {
         guard account.isSignedIn else { sheet = .login; return }
         let agreed = agreedPosts.contains(post.id)
@@ -471,6 +664,38 @@ struct ThreadDetailView: View {
                 undo: agreed
             )
             if agreed { agreedPosts.remove(post.id) } else { agreedPosts.insert(post.id) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func agreeSub(_ sub: SubPostModel) async {
+        guard account.isSignedIn else { sheet = .login; return }
+        let agreed = agreedPosts.contains(sub.id)
+        do {
+            _ = try await FormAPI.shared.opAgree(
+                target: .subPost(threadId: current.id, subPostId: sub.id),
+                forumId: forumId,
+                undo: agreed
+            )
+            if agreed { agreedPosts.remove(sub.id) } else { agreedPosts.insert(sub.id) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Likes or unlikes the thread itself. The thread is identified by its first
+    /// floor, which is the opening post when it has loaded.
+    private func threadAgree() async {
+        guard account.isSignedIn else { sheet = .login; return }
+        let firstPostId = current.firstPostId != 0 ? current.firstPostId : (posts.first?.id ?? 0)
+        do {
+            _ = try await FormAPI.shared.opAgree(
+                target: .thread(threadId: current.id, firstPostId: firstPostId),
+                forumId: forumId,
+                undo: isThreadLiked
+            )
+            threadLikedOverride = !isThreadLiked
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -530,18 +755,23 @@ struct ThreadDetailView: View {
 /// One post: who, what floor, the text and pictures, the replies shown under it, and its actions.
 struct PostCell: View {
     let post: PostModel
-    let isAgreed: Bool
+    /// Every post id this account has liked, floors and replies alike, keyed by post id.
+    let agreedPosts: Set<Int64>
+    let isOriginalPoster: Bool
     let expandedSubPosts: [SubPostModel]?
     let isLoadingFloor: Bool
     let canDelete: Bool
     let onExpand: () -> Void
     let onReply: () -> Void
     let onAgree: () -> Void
+    let onAgreeSub: (SubPostModel) -> Void
     let onDelete: () -> Void
     let onOpenImage: (Int) -> Void
     let onOpenSubImage: ([RichContent], Int) -> Void
     let onOpenVideo: (TiebaVideo) -> Void
     let showMedia: Bool
+
+    private var isAgreed: Bool { agreedPosts.contains(post.id) }
 
     /// Floors show a few replies; "楼中楼默认折叠" hides even those until the cell is expanded.
     private var subPosts: [SubPostModel] {
@@ -549,56 +779,48 @@ struct PostCell: View {
         return SettingsStore.shared.subPostsCollapsed ? [] : post.subPosts
     }
 
+    /// The replies are hidden even from the preview, so only the capsule shows.
+    private var isSubCollapsed: Bool {
+        expandedSubPosts == nil && SettingsStore.shared.subPostsCollapsed
+    }
+
+    /// The time, plus the IP location when the server sent one.
+    private var timeAndIP: String {
+        post.location.isEmpty ? post.createdDate.relativeDescription : "\(post.createdDate.relativeDescription) · \(post.location)"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                AvatarView(url: post.author?.portraitURL, name: post.author?.displayName ?? "?", size: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(post.author?.displayName ?? "匿名")
-                        .font(.footnote.weight(.medium))
-                    HStack(spacing: 6) {
-                        Text(post.createdDate.relativeDescription)
-                            .font(.caption2)
+            HStack(alignment: .top, spacing: 8) {
+                if post.floor > 0 {
+                    ZStack(alignment: .bottom) {
+                        AvatarView(url: post.author?.portraitURL, name: post.author?.displayName ?? "?", size: 36)
+                        // The floor number hangs off the avatar's bottom edge.
+                        Text(post.floorLabel)
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(OolongTheme.secondaryText)
-                        if post.floor > 0 {
-                            TagBadge(text: post.floorLabel, tint: OolongTheme.secondaryText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(OolongTheme.inset, in: Capsule())
+                            .offset(y: 5)
+                    }
+                } else {
+                    AvatarView(url: post.author?.portraitURL, name: post.author?.displayName ?? "?", size: 36)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(post.author?.displayName ?? "匿名")
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                        if let level = post.author?.level, level > 0 {
+                            TagBadge(text: "Lv.\(level)", tint: OolongTheme.accentText)
+                        }
+                        if isOriginalPoster {
+                            TagBadge(text: "楼主", tint: OolongTheme.accentText)
                         }
                     }
                 }
                 Spacer()
-                Button(action: onAgree) {
-                    Image(systemName: isAgreed ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.footnote)
-                        .foregroundStyle(isAgreed ? OolongTheme.accentText : OolongTheme.secondaryText)
-                        .frame(width: 32, height: 32)
-                        .background(OolongTheme.card, in: Circle())
-                        // The circle stays 32 pt, but the hit area is 44 pt: the
-                        // 32 pt button was below the platform's default control size.
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("点赞")
-                .accessibilityValue(isAgreed ? "已点赞" : "未点赞")
-                Button(action: onReply) {
-                    Image(systemName: "arrowshape.turn.up.left")
-                        .font(.footnote)
-                        .frame(width: 32, height: 32)
-                        .background(OolongTheme.card, in: Circle())
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("回复这条帖子")
-                if canDelete {
-                    Button(role: .destructive, action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.footnote)
-                            .frame(width: 32, height: 32)
-                            .background(OolongTheme.card, in: Circle())
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("删除这条回复")
-                }
             }
 
             EmoticonText(contents: post.contents)
@@ -632,62 +854,193 @@ struct PostCell: View {
                     ContentImageView(
                         content: image,
                         siblings: post.images,
-                        maxWidth: 260,
+                        fullWidth: true,
                         onOpen: onOpenImage
                     )
                 }
             }
 
-            if !subPosts.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(subPosts) { sub in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .top, spacing: 6) {
-                                Text(sub.author?.displayName ?? "匿名")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(OolongTheme.secondaryText)
-                                EmoticonText(contents: sub.contents, font: .caption)
-                                    .lineLimit(4)
-                            }
-                            // A reply that is only a picture used to show as the literal
-                            // text "[图片]"; its pictures are thumbnails here instead,
-                            // opening the same viewer as the post's own pictures.
-                            if !sub.images.isEmpty {
-                                HStack(spacing: 6) {
-                                    ForEach(sub.images) { image in
-                                        ContentImageView(
-                                            content: image,
-                                            siblings: sub.images,
-                                            maxWidth: 96,
-                                            onOpen: { index in onOpenSubImage(sub.images, index) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if post.subPostNumber > subPosts.count {
-                        Button {
-                            onExpand()
-                        } label: {
-                            if isLoadingFloor {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Text("展开 \(post.subPostNumber) 条回复").font(.caption2)
-                            }
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(OolongTheme.accentText)
-                    }
+            // The time, the reply and delete actions, and the like at the bottom right.
+            HStack(spacing: 10) {
+                Text(timeAndIP)
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
+                Spacer()
+                Button("回复", action: onReply)
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                if canDelete {
+                    Button("删除", action: onDelete)
+                        .font(.caption2)
+                        .foregroundStyle(Color.red)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                Button(action: onAgree) {
+                    Image(systemName: isAgreed ? "heart.fill" : "heart")
+                        .font(.system(size: 16))
+                        .foregroundStyle(isAgreed ? OolongTheme.accentText : OolongTheme.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("点赞")
+                .accessibilityValue(isAgreed ? "已点赞" : "未点赞")
+            }
+
+            if (isSubCollapsed && post.subPostNumber > 0) || !subPosts.isEmpty {
+                subBox
             }
         }
         .padding(OolongTheme.padding)
         .overlay(alignment: .bottom) {
             Rectangle().fill(OolongTheme.separator).frame(height: 0.5)
+        }
+    }
+
+    /// The replies under a floor: a collapsed capsule, or a Timeline — a thin vertical
+    /// line with the replies hanging off it.
+    private var subBox: some View {
+        Group {
+            if isSubCollapsed {
+                Button(action: onExpand) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: -6) {
+                            ForEach(Array(post.subPosts.prefix(3)), id: \.id) { sub in
+                                AvatarView(url: sub.author?.portraitURL, name: sub.author?.displayName ?? "?", size: 22, ring: true)
+                            }
+                        }
+                        Text("\(post.subPostNumber) 条回复")
+                            .font(.caption)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                        Spacer()
+                        if isLoadingFloor {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(OolongTheme.secondaryText)
+                        }
+                    }
+                    .padding(10)
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    Rectangle()
+                        .fill(OolongTheme.separator)
+                        .frame(width: 1.25)
+                        .padding(.top, 6)
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(subPosts) { sub in
+                            SubReplyRow(
+                                sub: sub,
+                                isAgreed: agreedPosts.contains(sub.id),
+                                onAgree: { onAgreeSub(sub) },
+                                onOpenImage: onOpenSubImage
+                            )
+                        }
+                        if post.subPostNumber > subPosts.count {
+                            Button(action: onExpand) {
+                                if isLoadingFloor {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Text("展开 \(post.subPostNumber) 条回复").font(.caption2)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(OolongTheme.accentText)
+                        }
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+    }
+}
+
+/// One reply under a floor, in the Timeline style: a small avatar, the name inline at
+/// the start of the body, the time and IP below, and the like at the right.
+struct SubReplyRow: View {
+    let sub: SubPostModel
+    let isAgreed: Bool
+    let onAgree: () -> Void
+    let onOpenImage: ([RichContent], Int) -> Void
+
+    @State private var expanded = false
+
+    /// The like count, adjusted by a tap until the next reload re-reads it.
+    private var shownAgreeNum: Int {
+        sub.agreeNum + (isAgreed ? 1 : 0) - (sub.hasAgree ? 1 : 0)
+    }
+
+    private var timeAndIP: String {
+        sub.location.isEmpty ? sub.createdDate.relativeDescription : "\(sub.createdDate.relativeDescription) · \(sub.location)"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            AvatarView(url: sub.author?.portraitURL, name: sub.author?.displayName ?? "?", size: 22, ring: true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
+                    Text(sub.author?.displayName ?? "匿名")
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    EmoticonText(contents: sub.contents, font: .system(size: 15))
+                        .lineLimit(expanded ? nil : 4)
+                }
+                if sub.text.count > 100 {
+                    Button(expanded ? "收起" : "展开") { expanded.toggle() }
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.accentText)
+                        .buttonStyle(.borderless)
+                }
+                // A reply that is only a picture used to show as the literal
+                // text "[图片]"; its pictures are thumbnails here instead,
+                // opening the same viewer as the post's own pictures.
+                if !sub.images.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(sub.images) { image in
+                            ContentImageView(
+                                content: image,
+                                siblings: sub.images,
+                                fullWidth: true,
+                                onOpen: { index in onOpenImage(sub.images, index) }
+                            )
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Text(timeAndIP)
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                    Spacer()
+                    Button(action: onAgree) {
+                        HStack(spacing: 3) {
+                            Image(systemName: isAgreed ? "heart.fill" : "heart")
+                                .font(.system(size: 16))
+                            if shownAgreeNum > 0 {
+                                Text(shownAgreeNum.abbreviated)
+                                    .font(.caption)
+                            }
+                        }
+                        .foregroundStyle(isAgreed ? OolongTheme.accentText : OolongTheme.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("给这条回复点赞")
+                    .accessibilityValue(isAgreed ? "已点赞" : "未点赞")
+                }
+            }
         }
     }
 }

@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// 回复我的 / @我的 / 赞我的, from c/u/feed/replyme, atme and agreeme.
+/// 回复 / @提到 / 赞, from c/u/feed/replyme, atme and agreeme. The tab row is a
+/// capsule, the date sits under the name, and every row opens its thread.
 struct MessageView: View {
     enum Mode: String, CaseIterable {
-        case replyMe = "回复我的"
-        case atMe = "@我的"
-        case agreeMe = "赞我的"
+        case replyMe = "回复"
+        case atMe = "提到"
+        case agreeMe = "赞"
     }
 
     var mode: Mode = .replyMe
@@ -17,107 +18,229 @@ struct MessageView: View {
     @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var selectedThread: ThreadSummary?
 
     init(mode: Mode = .replyMe) {
         self.mode = mode
     }
 
-    var body: some View {
-        List {
-            Section {
-                Picker("类型", selection: $selected) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
-            }
-
-            if let errorMessage {
-                Section {
-                    ErrorBanner(message: errorMessage) { Task { await reload() } }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-            }
-
-            if isLoading && feeds.isEmpty && agrees.isEmpty {
-                LoadingRow()
-            }
-
-            if selected == .agreeMe && agrees.isEmpty && !isLoading {
-                EmptyHint(
-                    title: "还没有人赞过你",
-                    systemImage: "hand.thumbsup",
-                    detail: "发点有意思的帖子试试"
-                )
-                .listRowSeparator(.hidden)
-            }
-            if selected == .agreeMe {
-                ForEach(agrees) { item in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            AvatarView(url: item.agreeer?.portraitURL, name: item.agreeer?.displayName ?? "?", size: 32, ring: true)
-                            Text(item.agreeer?.displayName ?? "有人")
-                                .font(.footnote.weight(.semibold))
-                            Text("赞了你").font(.caption).foregroundStyle(OolongTheme.secondaryText)
-                            Spacer()
-                            Text(item.createdDate.relativeDescription)
-                                .font(.caption2)
-                                .foregroundStyle(OolongTheme.secondaryText)
-                        }
-                        if let thread = item.thread {
-                            Text(thread.title)
-                                .font(.subheadline)
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+    /// The likes, grouped by thread and day the way upstream aggregates them: one
+    /// row per thread per day, with the people who liked it that day.
+    private var groupedAgrees: [[AgreeMeItem]] {
+        var groups: [[AgreeMeItem]] = []
+        var indexByKey: [String: Int] = [:]
+        let calendar = Calendar.current
+        for item in agrees {
+            let day = calendar.startOfDay(for: item.createdDate)
+            let key = "\(item.thread?.id ?? 0)-\(day.timeIntervalSince1970)"
+            if let index = indexByKey[key] {
+                groups[index].append(item)
             } else {
-                if feeds.isEmpty && !isLoading {
-                    EmptyHint(
-                        title: "暂时没有新回复",
-                        systemImage: "bubble.left.and.bubble.right",
-                        detail: nil
-                    )
-                    .listRowSeparator(.hidden)
-                }
-                ForEach(feeds, id: \.id) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            AvatarView(url: TiebaUser.portraitURL(item.portrait), name: item.userName, size: 32, ring: true)
-                            Text(item.userName).font(.footnote.weight(.semibold))
-                            Spacer()
-                            Text(Date(timeIntervalSince1970: TimeInterval(item.time)).relativeDescription)
-                                .font(.caption2)
-                                .foregroundStyle(OolongTheme.secondaryText)
-                        }
-                        Text(item.threadTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(item.content)
-                            .font(.footnote)
-                            .foregroundStyle(OolongTheme.secondaryText)
-                            .lineLimit(3)
-                        if !item.forumName.isEmpty {
-                            ForumChip(name: item.forumName)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
-            if hasMore && !isLoading && !(feeds.isEmpty && agrees.isEmpty) {
-                LoadMoreButton { Task { await loadMore() } }
+                indexByKey[key] = groups.count
+                groups.append([item])
             }
         }
-        .navigationTitle(mode.rawValue)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { selected = mode }
-        .task { await reload() }
-        .onChange(of: selected) { _ in Task { await reload() } }
-        .refreshable { await reload() }
+        return groups
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        Spacer()
+                        CapsuleTabRow(tabs: Mode.allCases, label: { $0.rawValue }, selection: $selected)
+                        Spacer()
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+
+                if let errorMessage, feeds.isEmpty && agrees.isEmpty {
+                    Section {
+                        ErrorBanner(message: errorMessage) { Task { await reload() } }
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+
+                if isLoading && feeds.isEmpty && agrees.isEmpty {
+                    LoadingRow()
+                }
+
+                if selected == .agreeMe {
+                    if agrees.isEmpty && !isLoading {
+                        EmptyHint(
+                            title: "还没有人赞过你",
+                            systemImage: "hand.thumbsup",
+                            detail: "发点有意思的帖子试试"
+                        )
+                        .listRowSeparator(.hidden)
+                    }
+                    ForEach(Array(groupedAgrees.enumerated()), id: \.offset) { index, group in
+                        agreeGroupRow(group)
+                            .listRowSeparator(index == groupedAgrees.count - 1 ? .hidden : .visible)
+                            .task {
+                                if index == groupedAgrees.count - 1 { await loadMore() }
+                            }
+                    }
+                } else {
+                    if feeds.isEmpty && !isLoading {
+                        EmptyHint(
+                            title: selected == .replyMe ? "暂时没有新回复" : "暂时没有提到你的",
+                            systemImage: "bubble.left.and.bubble.right",
+                            detail: nil
+                        )
+                        .listRowSeparator(.hidden)
+                    }
+                    ForEach(Array(feeds.enumerated()), id: \.element.id) { index, item in
+                        feedRow(item)
+                            .listRowSeparator(index == feeds.count - 1 ? .hidden : .visible)
+                            .task {
+                                if item.id == feeds.last?.id { await loadMore() }
+                            }
+                    }
+                }
+
+                // The end of the list: a spinner while the next page loads, an
+                // error with a retry when a page failed, "没有更多了" when it is
+                // done. While more pages are still coming and nothing is loading,
+                // the row stays out of the way — the last row's .task loads them.
+                if !feeds.isEmpty || !agrees.isEmpty {
+                    if isLoading {
+                        LoadMoreFooter(isLoading: true)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    } else if let errorMessage {
+                        LoadMoreFooter(errorMessage: errorMessage, retry: { Task { await loadMore() } })
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    } else if !hasMore {
+                        LoadMoreFooter()
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(OolongTheme.background)
+            .onAppear { selected = mode }
+            .task { await reload() }
+            .onChange(of: selected) { _ in Task { await reload() } }
+            .refreshable { await reload() }
+            .navigationDestination(isPresented: Binding(get: { selectedThread != nil }, set: { if !$0 { selectedThread = nil } })) {
+                if let thread = selectedThread {
+                    ThreadDetailView(thread: thread, forumName: thread.forumName)
+                }
+            }
+        }
+    }
+
+    // MARK: - Rows
+
+    /// One reply or mention: the avatar and name with the date underneath, the
+    /// body in primary text, and the thread title in a quote card. The whole row
+    /// opens the thread. The feed sends no user id, only the name and portrait,
+    /// so the avatar cannot open the profile — that tap does not exist here.
+    private func feedRow(_ item: FeedResult.Item) -> some View {
+        Button {
+            selectedThread = placeholderThread(for: item)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    AvatarView(url: TiebaUser.portraitURL(item.portrait), name: item.userName, size: 36, ring: true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.userName)
+                            .font(.system(size: 14, weight: .medium))
+                            .lineLimit(1)
+                        Text(Date(timeIntervalSince1970: TimeInterval(item.time)).relativeDescription)
+                            .font(.system(size: 12))
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                    Spacer()
+                }
+                Text(item.content)
+                    .font(.system(size: 15))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !item.threadTitle.isEmpty {
+                    Text(item.threadTitle)
+                        .font(.system(size: 14))
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                }
+            }
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// One thread's likes for one day: the people who liked it, overlapping
+    /// avatars, "N人赞了你 · 时间", and the thread title as a quote card. A row
+    /// whose thread is gone (deleted) shows at half opacity.
+    private func agreeGroupRow(_ group: [AgreeMeItem]) -> some View {
+        let first = group[0]
+        let latest = group.max(by: { $0.time < $1.time }) ?? first
+        let thread = first.thread
+        return Button {
+            if let thread { selectedThread = thread }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    HStack(spacing: -8) {
+                        ForEach(Array(group.prefix(3)), id: \.id) { item in
+                            AvatarView(url: item.agreeer?.portraitURL, name: item.agreeer?.displayName ?? "?", size: 28, ring: true)
+                        }
+                    }
+                    Text("\(group.count)人赞了你 · \(latest.createdDate.relativeDescription)")
+                        .font(.system(size: 14, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                if let thread, !thread.title.isEmpty {
+                    Text(thread.title)
+                        .font(.system(size: 14))
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                }
+            }
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(.plain)
+        .disabled(thread == nil)
+        .opacity(thread == nil ? 0.55 : 1)
+    }
+
+    /// A stand-in for the thread the message names, enough to open the detail
+    /// page: the detail loads the thread itself on arrival and replaces this.
+    private func placeholderThread(for item: FeedResult.Item) -> ThreadSummary {
+        ThreadSummary(
+            id: item.threadId,
+            title: item.threadTitle,
+            replyNum: 0,
+            viewNum: 0,
+            agreeNum: 0,
+            commentNum: 0,
+            createTime: item.time,
+            isTop: false,
+            isGood: false,
+            author: nil,
+            abstracts: [],
+            forumId: item.forumId,
+            forumName: item.forumName
+        )
     }
 
     private func reload() async {

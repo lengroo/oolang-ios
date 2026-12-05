@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A thread's vote: the choices with their counts, and the voting itself.
+/// A thread's vote: the choices with their shares, and the voting itself.
 struct PollView: View {
     let poll: Poll
     let threadId: Int64
@@ -19,7 +19,23 @@ struct PollView: View {
         Set(poll.polledValue.split(separator: ",").compactMap { Int($0) })
     }
 
-    private var showsResults: Bool { poll.isPolled || justVoted }
+    /// Voting has ended or was closed: upstream marks a poll closed when its status
+    /// is not 0, or its deadline has passed. The deadline may be seconds or
+    /// milliseconds; a value past 1e11 can only be milliseconds.
+    private var isClosed: Bool {
+        if poll.status != 0 { return true }
+        let end = poll.endTime > 100_000_000_000 ? poll.endTime / 1000 : poll.endTime
+        return end >= 1 && end <= Int(Date().timeIntervalSince1970)
+    }
+
+    /// A closed poll shows its results and never offers a vote button.
+    private var showsResults: Bool { poll.isPolled || justVoted || isClosed }
+
+    private var metaText: String {
+        var text = "\(poll.isMulti ? "多选" : "单选") · \(poll.totalVotes) 人参与"
+        if isClosed { text += " · 已结束" }
+        return text
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -27,7 +43,7 @@ struct PollView: View {
                 Text(poll.title.isEmpty ? "投票" : poll.title)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text("\(poll.totalVotes) 票")
+                Text(metaText)
                     .font(.caption)
                     .foregroundStyle(OolongTheme.secondaryText)
             }
@@ -52,21 +68,21 @@ struct PollView: View {
                     .foregroundStyle(OolongTheme.errorText)
             }
         }
-        .padding()
-        .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.cardRadius, style: .continuous))
+        .padding(12)
+        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.cardRadius, style: .continuous))
         .padding(.horizontal, OolongTheme.padding)
         .padding(.vertical, 8)
     }
 
     private func optionRow(_ option: PollOption) -> some View {
         let share = Double(option.votes) / Double(max(poll.totalVotes, 1))
-        // The picked or chosen option sits on the accent tint, so the state reads at a
-        // glance instead of only from the small check mark.
-        let highlighted = showsResults ? picked.contains(option.id) : selected.contains(option.id)
+        // The picked option reads from its stronger fill, not from a check mark.
+        let isPicked = picked.contains(option.id)
+        let isSelected = selected.contains(option.id)
         return Button {
             guard !showsResults else { return }
             if poll.isMulti {
-                if selected.contains(option.id) {
+                if isSelected {
                     selected.remove(option.id)
                 } else {
                     selected.insert(option.id)
@@ -75,50 +91,36 @@ struct PollView: View {
                 selected = [option.id]
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    if !showsResults {
-                        Image(systemName: selected.contains(option.id)
-                              ? (poll.isMulti ? "checkmark.square.fill" : "checkmark.circle.fill")
-                              : (poll.isMulti ? "square" : "circle"))
-                            .foregroundStyle(selected.contains(option.id) ? OolongTheme.accentText : OolongTheme.secondaryText)
-                    }
-                    Text(option.text)
-                        .font(.subheadline)
-                        .lineLimit(2)
-                    Spacer()
-                    if showsResults {
-                        Text("\(Int(share * 100))%")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(OolongTheme.secondaryText)
-                        Text("\(option.votes)")
-                            .font(.caption)
-                            .foregroundStyle(OolongTheme.secondaryText)
-                        if picked.contains(option.id) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(OolongTheme.accentText)
-                        }
-                    } else if !option.image.isEmpty {
-                        PhotoImage(url: URL(string: option.image))
-                            .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                }
+            HStack(spacing: 8) {
+                Text(option.text)
+                    .font(.subheadline)
+                    .fontWeight(showsResults && isPicked ? .semibold : .regular)
+                    .lineLimit(2)
+                Spacer()
                 if showsResults {
-                    GeometryReader { geometry in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(OolongTheme.separator)
-                            Capsule()
-                                .fill(OolongTheme.accent)
-                                .frame(width: max(8, geometry.size.width * share))
-                        }
-                    }
-                    .frame(height: 8)
+                    Text("\(Int(share * 100))%")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(OolongTheme.secondaryText)
+                } else if !option.image.isEmpty {
+                    PhotoImage(url: URL(string: option.image))
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
             .padding(10)
-            .background(highlighted ? OolongTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+            .background {
+                if showsResults {
+                    // The result is a fill behind the row, not a bar below it.
+                    GeometryReader { geometry in
+                        RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous)
+                            .fill(OolongTheme.accent.opacity(isPicked ? 0.22 : 0.12))
+                            .frame(width: max(8, geometry.size.width * share))
+                    }
+                } else if isSelected {
+                    RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous)
+                        .fill(OolongTheme.accentSoft)
+                }
+            }
         }
         .buttonStyle(.plain)
         .disabled(showsResults)

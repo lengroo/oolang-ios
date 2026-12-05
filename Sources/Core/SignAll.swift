@@ -70,7 +70,7 @@ enum SignAll {
         var index = 0
         while index < eligible.count {
             let batch = Array(eligible[index..<min(index + maxPerRequest, eligible.count)])
-            progress?("正在签到 \(index + 1)–\(index + batch.count) 个吧…")
+            progress?("签到中 \(min(index + batch.count, pending.count))/\(pending.count)")
             if let result = try? await FormAPI.shared.multiSign(forumIds: batch) {
                 signedViaMSign.formUnion(result.signedForumIds)
             }
@@ -82,8 +82,8 @@ enum SignAll {
         // 5. Whatever one-click signing did not sign, goes one forum at a time — including
         // forums the batch call attempted but did not sign, so a refused batch still gets signed.
         let remaining = pending.filter { !signedViaMSign.contains($0.id) }
-        for forum in remaining {
-            progress?("正在签到 \(forum.name)")
+        for (offset, forum) in remaining.enumerated() {
+            progress?("签到中 \(signedViaMSign.count + offset + 1)/\(pending.count)")
             do {
                 let result = try await FormAPI.shared.signForum(forumId: forum.id, forumName: forum.name)
                 if result.isSigned { report.signed += 1 } else { report.failed += 1 }

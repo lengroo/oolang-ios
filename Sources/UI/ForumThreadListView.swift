@@ -25,8 +25,25 @@ struct ForumThreadListView: View {
     @StateObject private var rowActions = ThreadRowActions()
     @State private var following = false
     @State private var followBusy = false
+    /// Whether today is already signed in this forum, and for how many days in a
+    /// row: the guide knows the first, a fresh sign result knows the second.
+    @State private var signedToday = false
+    @State private var signedDays = 0
+    @State private var signBusy = false
+    @State private var showUnfollowConfirm = false
+    @State private var showSortDialog = false
+    @State private var pinnedExpanded = false
     @State private var tabs: [ForumTab] = []
-    @State private var selectedTab: ForumTab?
+    /// The forum's tabs, the way upstream lists them: 精华 / 最新 / 热门, then
+    /// the forum's own. 最新 is the plain page in the picked sort; 精华 and 热门
+    /// are the server's fixed tabs (301/12 and 1/13); the rest are custom tabs.
+    private enum ListTab: Hashable {
+        case good
+        case latest
+        case hot
+        case custom(ForumTab)
+    }
+    @State private var selectedTab: ListTab = .latest
     @State private var sheet: Sheet?
     @State private var ruleText: String?
     @State private var ruleError: String?
@@ -53,90 +70,163 @@ struct ForumThreadListView: View {
     }
 
     var body: some View {
-        List {
-            if let forum {
-                Section {
-                    ForumHeaderView(
-                        forum: forum,
-                        isFollowing: following,
-                        busy: followBusy,
-                        onToggleFollow: { Task { await toggleFollow() } }
-                    )
-                        .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
-                }
-            }
+        ScrollViewReader { proxy in
+            ZStack(alignment: .bottomTrailing) {
+                List {
+                    if let forum {
+                        Section {
+                            ForumHeaderView(
+                                forum: forum,
+                                isFollowing: following,
+                                isSignedToday: signedToday,
+                                signedDays: signedDays,
+                                busy: followBusy,
+                                signBusy: signBusy,
+                                onToggleFollow: { Task { await toggleFollow() } },
+                                onSign: { Task { await signToday() } },
+                                onOpenRules: { Task { await loadRule() } }
+                            )
+                            .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
 
-            if !tabs.isEmpty {
-                Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            tabButton(nil, label: "全部")
-                            ForEach(tabs) { tab in
-                                tabButton(tab, label: tab.tabName)
+                    // Pinned threads get their own foldable section above the list,
+                    // and stay out of the main list below.
+                    if !pinnedThreads.isEmpty {
+                        Section {
+                            ForEach(pinnedThreads.prefix(pinnedExpanded ? pinnedThreads.count : min(2, pinnedThreads.count))) { thread in
+                                NavigationLink {
+                                    ThreadDetailView(thread: thread, forumName: forumName)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        TagBadge(text: "置顶")
+                                        Text(thread.title.isEmpty ? "（无标题）" : thread.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+                            if pinnedThreads.count > 2 {
+                                Button {
+                                    pinnedExpanded.toggle()
+                                } label: {
+                                    Text(pinnedExpanded ? "收起置顶" : "展开其余 \(pinnedThreads.count - 2) 条置顶")
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(OolongTheme.accentText)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } header: {
+                            Text("置顶")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(OolongTheme.inset, in: Capsule())
+                        }
+                    }
+
+                    if let errorMessage {
+                        Section {
+                            ErrorBanner(message: errorMessage) {
+                                Task { await reload() }
+                            }
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+
+                    Section {
+                        if threads.isEmpty && isLoading {
+                            LoadingRow()
+                        } else if threads.isEmpty && errorMessage == nil {
+                            EmptyHint(
+                                title: "这个吧还没有帖子",
+                                systemImage: "text.bubble",
+                                detail: "下拉可以刷新再看一次"
+                            )
+                            .listRowSeparator(.hidden)
+                        }
+                        ForEach(visibleThreads) { thread in
+                            threadRow(thread)
+                        }
+                        if !threads.isEmpty {
+                            if isLoading {
+                                LoadMoreFooter(isLoading: true)
+                                    .listRowInsets(EdgeInsets())
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
+                            } else if let errorMessage {
+                                LoadMoreFooter(errorMessage: errorMessage, retry: { Task { await loadMore() } })
+                                    .listRowInsets(EdgeInsets())
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
+                            } else if !hasMore {
+                                LoadMoreFooter()
+                                    .listRowInsets(EdgeInsets())
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
                             }
                         }
-                        .padding(.vertical, 2)
+                    } header: {
+                        // The tabs pin under the nav bar while the threads scroll:
+                        // a section header sticks, the rows scroll under it.
+                        tabRow
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(OolongTheme.background)
                     }
-                    .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
                 }
-            }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(OolongTheme.background)
+                .id("forumTop")
 
-            if let errorMessage {
-                Section {
-                    ErrorBanner(message: errorMessage) {
-                        Task { await reload() }
-                    }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                Button {
+                    withAnimation { proxy.scrollTo("forumTop", anchor: .top) }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 56, height: 56)
+                        .background(OolongTheme.accentDeep, in: Circle())
+                        .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
                 }
-            }
-
-            Section {
-                if threads.isEmpty && isLoading {
-                    LoadingRow()
-                } else if threads.isEmpty && errorMessage == nil {
-                    EmptyHint(
-                        title: "这个吧还没有帖子",
-                        systemImage: "text.bubble",
-                        detail: "下拉可以刷新再看一次"
-                    )
-                    .listRowSeparator(.hidden)
-                }
-                ForEach(threads) { thread in
-                    threadRow(thread)
-                }
-                if hasMore && !threads.isEmpty {
-                    if isLoading {
-                        LoadingRow()
-                    } else {
-                        LoadMoreButton { Task { await loadMore() } }
-                    }
-                }
+                .accessibilityLabel("回到顶部")
+                .padding(.trailing, 16)
+                .padding(.bottom, 100)
             }
         }
-        .listStyle(.plain)
         .navigationTitle(forumName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Picker("排序", selection: $sortType) {
-                        Text("按回复时间").tag(0)
-                        Text("按发帖时间").tag(1)
-                        Text("按热度").tag(2)
-                    }
-                    .disabled(selectedTab != nil)
-                    Divider()
                     Button {
                         Task { await loadRule() }
                     } label: {
                         Label("查看吧规", systemImage: "doc.text")
                     }
                     .disabled(forum == nil)
+                    ShareLink(item: URL(string: "https://tieba.baidu.com/f?kw=\(forumName)")!) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                    }
+                    if following {
+                        Button(role: .destructive) {
+                            showUnfollowConfirm = true
+                        } label: {
+                            Label("取消关注", systemImage: "star.slash")
+                        }
+                        .disabled(followBusy)
+                    }
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
+                    Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("排序和吧规")
+                .accessibilityLabel("更多操作")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
@@ -164,6 +254,9 @@ struct ForumThreadListView: View {
         .task {
             if !sortApplied {
                 sortType = ForumSortStore.sortType(for: forumName, default: settings.defaultSortType)
+                // The sort menu no longer offers 按热度 (it is a tab now), so a
+                // stored 2 falls back to the default order.
+                if sortType == 2 { sortType = 0 }
                 sortApplied = true
             }
             if !didLoad {
@@ -172,6 +265,19 @@ struct ForumThreadListView: View {
                 // list stays put when coming back from a thread.
                 didLoad = !threads.isEmpty
             }
+        }
+        .confirmationDialog("取消关注\(forumName)吧？", isPresented: $showUnfollowConfirm) {
+            Button("取消关注", role: .destructive) {
+                Task { await toggleFollow() }
+            }
+            Button("再想想", role: .cancel) {}
+        }
+        .confirmationDialog("排序", isPresented: $showSortDialog) {
+            Button("按回复时间") { sortType = 0 }
+            Button("按发帖时间") { sortType = 1 }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只对「最新」有效")
         }
         .navigationDestination(isPresented: rowActions.isThreadPresented) {
             if let thread = rowActions.selectedThread {
@@ -224,46 +330,113 @@ struct ForumThreadListView: View {
         }
     }
 
-    /// One of the forum's own tabs, or 全部 for the plain list.
-    private func tabButton(_ tab: ForumTab?, label: String) -> some View {
-        let active = selectedTab?.tabId == tab?.tabId
+    /// The pinned threads, kept out of the main list.
+    private var pinnedThreads: [ThreadSummary] {
+        threads.filter { $0.isTop }
+    }
+
+    /// The main list, without the pinned threads.
+    private var visibleThreads: [ThreadSummary] {
+        threads.filter { !$0.isTop }
+    }
+
+    /// The tab row: 精华 / 最新 / 热门, then the forum's own tabs. Tapping 最新
+    /// while it is selected opens the sort menu — the sort only applies there.
+    private var tabRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                tabButton(.good, label: "精华")
+                tabButton(.latest, label: "最新")
+                tabButton(.hot, label: "热门")
+                ForEach(tabs) { tab in
+                    tabButton(.custom(tab), label: tab.tabName)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    /// One of the forum's tabs.
+    private func tabButton(_ tab: ListTab, label: String) -> some View {
+        let active = selectedTab == tab
         return Button {
-            selectTab(tab)
+            if tab == .latest && selectedTab == .latest {
+                showSortDialog = true
+            } else {
+                selectTab(tab)
+            }
         } label: {
             Text(label)
                 .font(.footnote.weight(active ? .semibold : .regular))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                // The active pill puts white text on the accent: the brand hue is
-                // only 3.0–3.8:1, the darker fill is 5.5:1 or better for every accent.
-                .background(active ? OolongTheme.accentDeep : OolongTheme.card, in: Capsule())
-                .foregroundStyle(active ? .white : OolongTheme.secondaryText)
+                // The active pill is an emphasis bubble with primary text, not a
+                // white-on-accent pill: selection reads emphasis, actions read accent.
+                .background(active ? OolongTheme.emphasisSoft : OolongTheme.inset, in: Capsule())
+                .foregroundStyle(active ? Color.primary : OolongTheme.secondaryText)
         }
         .buttonStyle(.plain)
     }
 
-    private func selectTab(_ tab: ForumTab?) {
-        guard tab?.tabId != selectedTab?.tabId else { return }
+    private func selectTab(_ tab: ListTab) {
+        guard tab != selectedTab else { return }
         selectedTab = tab
         Task { await reload() }
     }
 
     /// Follows or unfollows the forum this list shows, then keeps the header in step.
+    /// One tap on 关注 follows and then signs in, the way upstream's button does;
+    /// unfollowing goes through the ⋮ menu's confirmation, not through this.
     private func toggleFollow() async {
         guard let forum, forum.id != 0 else { return }
+        guard account.isSignedIn else { rowActions.showLogin = true; return }
         guard !followBusy else { return }
         followBusy = true
         defer { followBusy = false }
         do {
             if following {
                 try await FormAPI.shared.unlikeForum(forumId: forum.id, forumName: forum.name)
+                following = false
+                signedToday = false
+                signedDays = 0
             } else {
                 try await FormAPI.shared.likeForum(forumId: forum.id, forumName: forum.name, hasHead: true)
+                following = true
+                await signToday()
             }
-            following.toggle()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Signs in to this forum for today. The result says how many days in a row
+    /// the account has signed, which is what the button shows afterwards.
+    private func signToday() async {
+        guard let forum, forum.id != 0 else { return }
+        guard !signBusy else { return }
+        signBusy = true
+        defer { signBusy = false }
+        do {
+            let result = try await FormAPI.shared.signForum(forumId: forum.id, forumName: forum.name)
+            if result.isSigned {
+                signedToday = true
+                signedDays = result.continuousDays
+            } else {
+                errorMessage = "签到没有成功，再试一次"
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Whether today is already signed in this forum, from the first page of the
+    /// followed list. It only answers for forums on that page; anything else
+    /// starts as "not signed" and the sign call corrects it.
+    private func loadSignState() async {
+        guard let forum, forum.id != 0, following, account.isSignedIn else { return }
+        guard let result = try? await FormAPI.shared.followedForums(page: 1, pageSize: 50),
+              let entry = result.forums.first(where: { $0.id == forum.id }) else { return }
+        signedToday = entry.isSigned
     }
 
     /// The forum's rules, from c/f/forum/forumRuleDetail.
@@ -311,7 +484,7 @@ struct ForumThreadListView: View {
             )
         }
         .task {
-            if thread.id == threads.last?.id { await loadMore() }
+            if thread.id == visibleThreads.last?.id { await loadMore() }
         }
     }
 
@@ -331,7 +504,39 @@ struct ForumThreadListView: View {
         do {
             let next = page + 1
             let result: ForumPage
-            if let tab = selectedTab, let forum {
+            switch selectedTab {
+            case .latest:
+                result = try await OolongAPI.shared.forumPage(
+                    forumName: forumName,
+                    page: next,
+                    sortType: sortType,
+                    loadType: next == 1 ? 1 : 3,
+                    refresh: refresh && next == 1
+                )
+            case .good:
+                guard let forum else { return }
+                result = try await ProtobufAPI.shared.generalTabList(
+                    forumId: forum.id,
+                    forumName: forumName,
+                    tabId: 301,
+                    tabName: "精华",
+                    tabType: 12,
+                    page: next,
+                    shownThreads: threads.count
+                )
+            case .hot:
+                guard let forum else { return }
+                result = try await ProtobufAPI.shared.generalTabList(
+                    forumId: forum.id,
+                    forumName: forumName,
+                    tabId: 1,
+                    tabName: "热门",
+                    tabType: 13,
+                    page: next,
+                    shownThreads: threads.count
+                )
+            case .custom(let tab):
+                guard let forum else { return }
                 result = try await ProtobufAPI.shared.generalTabList(
                     forumId: forum.id,
                     forumName: forumName,
@@ -341,18 +546,11 @@ struct ForumThreadListView: View {
                     page: next,
                     shownThreads: threads.count
                 )
-            } else {
-                result = try await OolongAPI.shared.forumPage(
-                    forumName: forumName,
-                    page: next,
-                    sortType: sortType,
-                    loadType: next == 1 ? 1 : 3,
-                    refresh: refresh && next == 1
-                )
             }
             if let detail = result.forum, detail.id != 0 {
                 forum = detail
                 following = detail.isLike
+                if next == 1 { Task { await loadSignState() } }
             }
             if !result.tabs.isEmpty { tabs = result.tabs }
             let fresh = result.threads.filter { thread in
@@ -368,72 +566,143 @@ struct ForumThreadListView: View {
     }
 }
 
-/// The forum's own header: avatar, name, member and thread counts, the level the account is at.
+/// The forum's own header: avatar, name, member and thread counts, the level the account is at,
+/// and the full-width follow button. Tapping the top row opens the forum rules; the
+/// stats sit value-over-label, and when the forum is followed the level block sits
+/// at the row's right end instead of a third stat.
 struct ForumHeaderView: View {
     let forum: ForumDetail
     var isFollowing: Bool = false
+    var isSignedToday: Bool = false
+    var signedDays: Int = 0
     var busy: Bool = false
+    var signBusy: Bool = false
     var onToggleFollow: (() -> Void)?
+    var onSign: (() -> Void)?
+    var onOpenRules: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                AvatarView(url: forum.avatarURL, name: forum.name, size: 56, ring: true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(forum.name).font(.title3.weight(.semibold))
-                    if !forum.slogan.isEmpty {
-                        Text(forum.slogan)
-                            .font(.caption)
-                            .foregroundStyle(OolongTheme.secondaryText)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer()
-                if let onToggleFollow {
-                    Button(action: onToggleFollow) {
-                        if busy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(isFollowing ? "已关注" : "关注")
-                                .font(.caption.weight(.semibold))
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: { onOpenRules?() }) {
+                HStack(spacing: 12) {
+                    AvatarView(url: forum.avatarURL, name: forum.name, size: 64, ring: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(forum.name)
+                            .font(.system(size: 24, weight: .bold))
+                            .lineLimit(1)
+                        if !forum.slogan.isEmpty {
+                            Text(forum.slogan)
+                                .font(.system(size: 13))
+                                .foregroundStyle(OolongTheme.secondaryText)
+                                .lineLimit(1)
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .tint(isFollowing ? OolongTheme.secondaryText : OolongTheme.accentText)
-                    .disabled(busy)
+                    Spacer()
                 }
             }
-            // Plain text on its own row, the way the author's version and upstream
-            // both show it. The icon labels that sat inside the name column rendered
-            // icon-only and scattered down the header on device, and blew the row's
-            // height up with them, leaving a big empty gap before the threads.
+            .buttonStyle(.plain)
+
+            // The stats, value over label. When followed, the level block takes
+            // the row's right end; otherwise the level is the third stat.
             // At accessibility text sizes the row stacks vertically instead of
             // truncating or crowding on one line.
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) { statsTexts }
-                    .font(.caption2)
-                    .foregroundStyle(OolongTheme.secondaryText)
+                VStack(alignment: .leading, spacing: 6) {
+                    statsTexts
+                    if isFollowing { levelBlock }
+                }
             } else {
-                HStack(spacing: 16) { statsTexts }
-                    .font(.caption2)
-                    .foregroundStyle(OolongTheme.secondaryText)
+                HStack(spacing: 24) {
+                    statsTexts
+                    Spacer()
+                    if isFollowing { levelBlock }
+                }
+            }
+
+            if let onToggleFollow {
+                // One button, three jobs: 关注 follows (and signs), 签到 signs,
+                // 已签 is a state, not an action. The tap routes by state, so
+                // tapping 签到 never unfollows by mistake.
+                Button(action: {
+                    if isFollowing {
+                        onSign?()
+                    } else {
+                        onToggleFollow()
+                    }
+                }) {
+                    if busy || signBusy {
+                        ProgressView().controlSize(.small)
+                    } else if !isFollowing {
+                        Text("关注")
+                    } else if isSignedToday {
+                        Label(signedDays > 0 ? "已签 \(signedDays) 天" : "已签", systemImage: "checkmark")
+                    } else {
+                        Text("签到")
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    (!isFollowing || !isSignedToday) ? OolongTheme.accentDeep : OolongTheme.inset,
+                    in: Capsule()
+                )
+                .foregroundStyle(
+                    (!isFollowing || !isSignedToday) ? Color.white : OolongTheme.accentText
+                )
+                .buttonStyle(.plain)
+                .disabled(busy || signBusy || (isFollowing && isSignedToday))
+                .accessibilityLabel(!isFollowing ? "关注" : isSignedToday ? "已签到" : "签到")
             }
         }
     }
 
     @ViewBuilder
     private var statsTexts: some View {
-        Text("关注 \(forum.memberNum.abbreviated)")
-        Text("帖子 \(forum.postNum.abbreviated)")
-        if forum.userLevel > 0 {
-            Text("等级 \(forum.userLevel)")
+        statItem(value: forum.memberNum.abbreviated, label: "关注")
+        statItem(value: forum.postNum.abbreviated, label: "帖子")
+        if !isFollowing, forum.userLevel > 0 {
+            statItem(value: "\(forum.userLevel)", label: "等级")
         }
+    }
+
+    private func statItem(value: String, label: String) -> some View {
+        VStack(spacing: 1) {
+            Text(value)
+                .font(.system(size: 20, weight: .bold))
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(OolongTheme.secondaryText)
+        }
+    }
+
+    /// The level block, shown when the forum is followed: the level name in accent
+    /// over a large LV numeral. There is no progress data in the header response,
+    /// so no progress bar is drawn.
+    private var levelBlock: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if !forum.levelName.isEmpty {
+                Text(forum.levelName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(OolongTheme.accentText)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text("LV")
+                    .font(.system(size: 14))
+                    .foregroundStyle(OolongTheme.secondaryText)
+                Text("\(forum.userLevel)")
+                    .font(.system(size: 30, weight: .bold))
+            }
+        }
+        .frame(minWidth: 88, alignment: .trailing)
     }
 }
 
-/// One thread in the list: title, preview, author, counts.
+/// One thread in the list: author, title, preview, pictures, and the share / reply /
+/// like row — the way upstream draws a forum thread row. The 精 mark is an accent
+/// prefix in the title, not a badge; the view count is gone.
 struct ThreadRowView: View {
     let thread: ThreadSummary
     var onOpenImage: ((Int) -> Void)?
@@ -451,70 +720,96 @@ struct ThreadRowView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The row's counts, without the spacer and the views label: at accessibility
-    /// text sizes the row stacks them vertically instead of truncating or
-    /// crowding them on one line.
+    /// The row's actions, without the spacer: at accessibility text sizes the row
+    /// stacks them vertically instead of truncating or crowding them on one line.
     @ViewBuilder
-    private var statsContent: some View {
-        if thread.video != nil {
-            Label(thread.video?.durationText.isEmpty == false ? (thread.video?.durationText ?? "视频") : "视频", systemImage: "play.rectangle")
+    private var actionsContent: some View {
+        ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
+            Label("分享", systemImage: "square.and.arrow.up")
                 .font(.caption2)
-                .foregroundStyle(OolongTheme.accentText)
+                .foregroundStyle(OolongTheme.secondaryText)
                 .padding(.vertical, 6)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         Button(action: { onOpenThread?() }) {
-            StatLabel(systemName: "bubble.right", text: thread.replyNum.abbreviated)
+            Label(thread.replyNum > 0 ? thread.replyNum.abbreviated : "回复", systemImage: "bubble.right")
+                .font(.caption2)
+                .foregroundStyle(OolongTheme.secondaryText)
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         Button(action: { onAgree?() }) {
-            Label(shownAgreeNum.abbreviated, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+            Label(shownAgreeNum > 0 ? shownAgreeNum.abbreviated : "点赞", systemImage: isLiked ? "heart.fill" : "heart")
                 .font(.caption2)
+                .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
-    }
-
-    private var viewsLabel: some View {
-        StatLabel(systemName: "eye", text: thread.viewNum.abbreviated)
-            .padding(.vertical, 6)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 if let author = thread.author {
-                    AvatarView(url: author.portraitURL, name: author.displayName, size: 24, ring: true)
+                    AvatarView(url: author.portraitURL, name: author.displayName, size: 36, ring: true)
                     Text(author.displayName)
-                        .font(.caption.weight(.semibold))
-                    Text(thread.createdDate.relativeDescription)
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
-                } else {
-                    Text(thread.createdDate.relativeDescription)
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                        .font(.system(size: 14, weight: .medium))
+                        .lineLimit(1)
                 }
+                Text(thread.createdDate.relativeDescription)
+                    .font(.system(size: 12))
+                    .foregroundStyle(OolongTheme.secondaryText)
                 Spacer()
-                if thread.isTop { TagBadge(text: "置顶") }
-                if thread.isGood { TagBadge(text: "精品", tint: .orange) }
             }
 
-            Text(thread.title.isEmpty ? "（无标题）" : thread.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
+            // The 精 mark is an accent prefix inside the title, not a badge. The
+            // font and line limit wrap the whole concatenation, or the prefix
+            // would keep the default body size while the title is 16 bold.
+            (
+                (thread.isGood ? Text("精 ").foregroundStyle(OolongTheme.accentText) : Text(""))
+                + Text(thread.title.isEmpty ? "（无标题）" : thread.title)
+            )
+            .font(.system(size: 16, weight: .bold))
+            .lineLimit(2)
 
             if !thread.previewText.isEmpty {
                 Text(thread.previewText)
-                    .font(.footnote)
-                    .foregroundStyle(OolongTheme.secondaryText)
+                    .font(.system(size: 15))
                     .lineLimit(3)
             }
 
-            PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
+            // A video thread shows its cover inline, with a play mark and the
+            // duration; tapping it opens the thread, where the video plays.
+            if let video = thread.video, let thumbURL = video.thumbnailURL {
+                Button(action: { onOpenThread?() }) {
+                    ZStack {
+                        PhotoImage(url: thumbURL)
+                            .aspectRatio(video.aspect, contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: 220)
+                            .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 44))
+                            .foregroundStyle(.white)
+                            .shadow(radius: 4)
+                        if !video.durationText.isEmpty {
+                            Text(video.durationText)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                                .padding(6)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
+            }
 
             // Real buttons, not labels: the like button likes the thread from the
             // list, the comment button opens it. Both are padded to a tappable
@@ -522,15 +817,13 @@ struct ThreadRowView: View {
             // picture grid right above it and open the viewer instead.
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
-                    statsContent
-                    viewsLabel
+                    actionsContent
                 }
                 .padding(.top, 2)
             } else {
                 HStack(spacing: 18) {
-                    statsContent
+                    actionsContent
                     Spacer()
-                    viewsLabel
                 }
                 .padding(.top, 2)
             }

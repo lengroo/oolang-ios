@@ -7,6 +7,24 @@ struct TiebaUser: Identifiable, Hashable {
     let nameShow: String
     let portrait: String
     let level: Int
+    /// Counts from the User message, when the response carried them (the profile
+    /// and getuserinfo calls do): users followed, fans, replies, threads, forums
+    /// followed. Zero when the response did not send them — authors in lists
+    /// never carry them, so a zero here means "not sent", not "none".
+    var concernNum: Int = 0
+    var fansNum: Int = 0
+    var postNum: Int = 0
+    var threadNum: Int = 0
+    var myLikeNum: Int = 0
+    /// The user's signature, from User.intro 34. Empty when the response did not
+    /// send it.
+    var intro: String = ""
+
+    /// The signature as shown: upstream treats its own default line
+    /// ("签名是一种态度，我想我可以更酷") as no signature at all.
+    var displayIntro: String {
+        intro == "签名是一种态度，我想我可以更酷" ? "" : intro
+    }
 
     var displayName: String { nameShow.isEmpty ? name : nameShow }
 
@@ -177,6 +195,9 @@ struct PostModel: Identifiable, Hashable {
     let threadId: Int64
     /// The video in this post, when it has one.
     var video: TiebaVideo? = nil
+    /// The IP location, from Post.lbs_info 7 (Lbs.name 3); empty when the
+    /// response did not send it.
+    var location: String = ""
 
     var text: String {
         contents.map { $0.isImage ? "" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -193,6 +214,13 @@ struct SubPostModel: Identifiable, Hashable {
     let time: Int
     let contents: [RichContent]
     let author: TiebaUser?
+    /// The likes on this reply, from SubPostList.agree 9 (Agree: agreeNum 1,
+    /// hasAgree 2); zero when the response did not send them.
+    var agreeNum: Int = 0
+    var hasAgree: Bool = false
+    /// The IP location, from SubPostList.location 10 (Lbs.name 3); empty when
+    /// the response did not send it.
+    var location: String = ""
 
     var text: String {
         contents.map { $0.isImage ? "" : $0.text }.joined().trimmingCharacters(in: .whitespacesAndNewlines)

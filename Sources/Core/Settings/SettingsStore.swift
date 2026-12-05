@@ -97,13 +97,43 @@ final class SettingsStore: ObservableObject {
     // MARK: - 外观
 
     var accentName: String {
-        get { defaults.string(forKey: Keys.accentName) ?? AccentChoice.oolong.rawValue }
+        get { defaults.string(forKey: Keys.accentName) ?? AccentChoice.tieba.rawValue }
         set { set(newValue, Keys.accentName) }
     }
 
     var reduceMotion: Bool {
         get { flag(Keys.reduceMotion, false) }
         set { set(newValue, Keys.reduceMotion) }
+    }
+
+    /// Appearance override for the night-mode switch: 0 follows the system,
+    /// 1 forces light, 2 forces dark. Upstream puts the switch on the Me page.
+    var appearance: Int {
+        get { defaults.object(forKey: Keys.appearance) as? Int ?? 0 }
+        set { set(newValue, Keys.appearance) }
+    }
+
+    /// Incognito mode (the mask switch on the Me page): while on, threads are
+    /// not written to the browsing history.
+    var incognito: Bool {
+        get { flag(Keys.incognito, false) }
+        set { set(newValue, Keys.incognito) }
+    }
+
+    /// Whether the home followed list is a two-column grid (upstream) or a single
+    /// column, toggled from the home toolbar. 2 is the default.
+    var followedGridColumns: Int {
+        get { defaults.object(forKey: Keys.followedGridColumns) as? Int ?? 2 }
+        set { set(newValue, Keys.followedGridColumns) }
+    }
+
+    /// The forums pinned to the top of the home followed list, in pin order.
+    var pinnedForumIds: [Int64] {
+        get {
+            (defaults.string(forKey: Keys.pinnedForumIds) ?? "")
+                .split(separator: ",").compactMap { Int64($0) }
+        }
+        set { set(newValue.map(String.init).joined(separator: ","), Keys.pinnedForumIds) }
     }
 
     // MARK: - 签到
@@ -137,6 +167,10 @@ final class SettingsStore: ObservableObject {
         static let autoSignTime = "auto_sign_time"
         static let reduceMotion = "reduceMotion"
         static let accentName = "accentName"
+        static let appearance = "appearance"
+        static let incognito = "incognito"
+        static let pinnedForumIds = "pinnedForumIds"
+        static let followedGridColumns = "followedGridColumns"
     }
 }
 
@@ -149,11 +183,12 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// The accent's fixed RGB, the brand hue itself.
+    /// The accent's fixed RGB, the brand hue itself. Tieba blue is upstream's
+    /// #4477E0; lime is kept as a choice but is no longer the default.
     var rgb: (r: Double, g: Double, b: Double) {
         switch self {
         case .oolong: return (0.44, 0.60, 0.13)
-        case .tieba: return (0.20, 0.51, 0.90)
+        case .tieba: return (0.267, 0.467, 0.878)
         case .sunset: return (0.93, 0.45, 0.20)
         case .ink: return (0.28, 0.30, 0.34)
         }
@@ -165,7 +200,7 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 
     /// How far the text variant darkens toward black in light mode (1.0 = unchanged).
     /// Chosen so the text reads at least 4.5:1 on white and on the 12%/15% tints:
-    /// lime 0.75 (5.5:1 / 4.8:1), blue 0.80 (5.6:1 / 4.9:1), orange 0.70 (5.5:1 / 4.9:1),
+    /// lime 0.75 (5.5:1 / 4.8:1), blue 0.80 (6.1:1 / 5.3:1), orange 0.70 (5.5:1 / 4.9:1),
     /// ink already passes in light mode, so it stays put.
     var lightTextScale: Double {
         switch self {
@@ -177,13 +212,15 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 
     /// How far the text variant lightens toward white in dark mode (0.0 = unchanged).
-    /// Only ink needs it: the fixed ink is 1.99:1 on a dark background, so it is
-    /// mixed 30% toward white (5.5:1 on black, 5.1:1 on the 15% tint). The other
-    /// three already pass in dark mode as they are.
+    /// The dark surfaces are blue-tinted now (#17212B background, #202B37 card), not
+    /// black, so every hue needs lightening to hold 4.5:1 on the card and on the 12%
+    /// tint over it: lime 0.20, blue 0.30, orange 0.10, ink 0.45.
     var darkTextLighten: Double {
         switch self {
-        case .ink: return 0.30
-        default: return 0.0
+        case .oolong: return 0.20
+        case .tieba: return 0.30
+        case .sunset: return 0.10
+        case .ink: return 0.45
         }
     }
 
@@ -219,11 +256,11 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 }
 
-/// Reads the chosen accent, falling back to the app's own green. The fallback is the
+/// Reads the chosen accent, falling back to upstream's blue. The fallback is the
 /// choice itself, not OolongTheme.accent: that one reads this value, so pointing back
 /// at it would recurse forever.
 enum AccentPalette {
     static var current: Color {
-        AccentChoice(rawValue: SettingsStore.shared.accentName)?.color ?? AccentChoice.oolong.color
+        AccentChoice(rawValue: SettingsStore.shared.accentName)?.color ?? AccentChoice.tieba.color
     }
 }

@@ -42,6 +42,8 @@ enum ThreadHistory {
     static func record(thread: ThreadSummary, forumName: String) {
         guard thread.id != 0, !thread.title.isEmpty else { return }
         guard SettingsStore.shared.recordThreadHistory else { return }
+        // Incognito mode (the mask switch) records nothing while it is on.
+        guard !SettingsStore.shared.incognito else { return }
         var entries = load().filter { $0.threadId != thread.id }
         let author = thread.author
         entries.insert(ThreadHistoryEntry(

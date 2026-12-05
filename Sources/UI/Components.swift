@@ -2,11 +2,14 @@ import SwiftUI
 
 /// A round avatar with a fallback initial, used by every list. `ring` draws the hairline
 /// ring every avatar in the app carries, so call sites stop adding their own.
+/// `roundedRect` draws it as a rounded square instead, the way forum avatars look
+/// in the home recent grid upstream.
 struct AvatarView: View {
     let url: URL?
     let name: String
     var size: CGFloat = 36
     var ring: Bool = false
+    var roundedRect: Bool = false
 
     var body: some View {
         Group {
@@ -17,10 +20,11 @@ struct AvatarView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(Circle())
+        .clipShape(roundedRect ? AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) : AnyShape(Circle()))
         .overlay {
             if ring {
-                Circle().stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5)
+                (roundedRect ? AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) : AnyShape(Circle()))
+                    .stroke(OolongTheme.separator.opacity(0.6), lineWidth: 0.5)
             }
         }
     }
@@ -37,15 +41,31 @@ struct AvatarView: View {
 
 /// A picture inside a post or a thread preview, laid out in the list. Tapping it opens the
 /// viewer at that picture, over the whole set it belongs to.
+/// `fullWidth` lays it out the way upstream lays out a post picture: a wide picture spans
+/// the row at its natural ratio (no taller than 220pt); a tall picture is capped at 220pt
+/// wide and a 4:3 height. Otherwise the old 220pt cap applies.
 struct ContentImageView: View {
     let content: RichContent
     /// Every picture of the post, so the viewer can swipe between them.
     var siblings: [RichContent] = []
     var maxWidth: CGFloat = 220
+    var fullWidth: Bool = false
     var onOpen: ((Int) -> Void)?
 
     private var index: Int {
         siblings.firstIndex(of: content) ?? 0
+    }
+
+    /// The picture's own ratio when the server sent dimensions, so a wide picture
+    /// keeps its shape instead of being squeezed into a square.
+    private var aspectRatio: CGFloat? {
+        guard content.width > 0, content.height > 0 else { return nil }
+        return CGFloat(content.width) / CGFloat(content.height)
+    }
+
+    private var isTall: Bool {
+        guard content.width > 0, content.height > 0 else { return false }
+        return content.height > content.width
     }
 
     var body: some View {
@@ -56,8 +76,12 @@ struct ContentImageView: View {
                 }
             } label: {
                 PhotoImage(url: url)
-                    .frame(maxWidth: maxWidth, maxHeight: 200)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+                    .frame(
+                        maxWidth: fullWidth ? (isTall ? 220 : .infinity) : maxWidth,
+                        maxHeight: fullWidth ? (isTall ? 293 : 220) : 200
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                     .overlay(alignment: .bottomTrailing) {
                         if content.width > 0, content.height > 0,
                            Double(content.height) / Double(content.width) > 2.5 {
@@ -76,21 +100,24 @@ struct ContentImageView: View {
     }
 }
 
-/// A forum's name as a soft pill, used where a thread shows where it comes from.
+/// A forum's name as a chip, used where a thread shows where it comes from.
+/// Neutral now, the way upstream has it: inset background, primary text, 12pt bold.
 struct ForumChip: View {
     let name: String
 
     var body: some View {
         Text(name)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(OolongTheme.accentSoft, in: Capsule())
-            .foregroundStyle(OolongTheme.accentText)
+            .font(.system(size: 12, weight: .bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(OolongTheme.inset, in: Capsule())
+            .foregroundStyle(Color.primary)
     }
 }
 
-/// An unread count as a red pill; nothing when there is nothing unread.
+/// An unread count as a pill; nothing when there is nothing unread. Upstream's
+/// badges are the emphasis colour (black in light mode, NightBlue in dark mode),
+/// not red.
 struct CountPill: View {
     let count: Int
 
@@ -101,26 +128,27 @@ struct CountPill: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(Color.red, in: Capsule())
+                .background(OolongTheme.emphasis, in: Capsule())
         }
     }
 }
 
 /// A thread's preview pictures: one wide picture on its own, several as a square grid,
-/// with the count of the rest on the last cell.
+/// with the total count on the last cell. Upstream: 4pt gaps, 8pt corners, and the badge
+/// shows the total number of pictures with a photo icon, not just the hidden remainder.
 struct PreviewImageGrid: View {
     let images: [RichContent]
     var onOpen: ((Int) -> Void)?
 
     var body: some View {
         if images.count == 1, let first = images.first {
-            ContentImageView(content: first, siblings: images, onOpen: onOpen)
+            ContentImageView(content: first, siblings: images, fullWidth: true, onOpen: onOpen)
                 .padding(.top, 2)
         } else if images.count > 1 {
             let shown = Array(images.prefix(3))
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: shown.count),
-                spacing: 6
+                columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: shown.count),
+                spacing: 4
             ) {
                 ForEach(shown.indices, id: \.self) { index in
                     // A Button, not a bare tap area: the cell sits inside the row's
@@ -140,9 +168,13 @@ struct PreviewImageGrid: View {
                                 .clipped()
                             if index == 2, images.count > 3 {
                                 Color.black.opacity(0.45)
-                                Text("+\(images.count - 3)")
-                                    .font(.headline)
-                                    .foregroundStyle(.white)
+                                HStack(spacing: 3) {
+                                    Image(systemName: "photo")
+                                        .font(.caption2.weight(.semibold))
+                                    Text("\(images.count)")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(.white)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -277,8 +309,82 @@ struct LoadMoreButton: View {
                 .foregroundStyle(OolongTheme.secondaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// The list's end state, the way upstream draws it: a 56pt row that is a spinner while
+/// loading, an error with a retry when the page failed, and a quiet "没有更多了" when
+/// the list is done. Replaces the manual load-more button on the feed, forum and
+/// thread lists; loading more is automatic when the last row appears.
+struct LoadMoreFooter: View {
+    var isLoading: Bool = false
+    var errorMessage: String? = nil
+    var retry: (() -> Void)? = nil
+
+    var body: some View {
+        HStack {
+            Spacer()
+            if isLoading {
+                ProgressView().tint(OolongTheme.accent)
+            } else if let errorMessage {
+                HStack(spacing: 8) {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(OolongTheme.errorText)
+                        .lineLimit(1)
+                    if let retry {
+                        Button("重试", action: retry)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(OolongTheme.accentText)
+                    }
+                }
+            } else {
+                Text("没有更多了")
+                    .font(.caption)
+                    .foregroundStyle(OolongTheme.secondaryText)
+            }
+            Spacer()
+        }
+        .frame(height: 56)
+    }
+}
+
+/// Upstream's tab row: the tabs sit in one capsule on an inset surface, and the
+/// selected tab is an emphasis bubble that slides between them. Used by the explore
+/// and message pages (and the forum list's sort tabs).
+struct CapsuleTabRow<T: Hashable>: View {
+    let tabs: [T]
+    let label: (T) -> String
+    @Binding var selection: T
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs, id: \.self) { tab in
+                let active = tab == selection
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { selection = tab }
+                } label: {
+                    Text(label(tab))
+                        .font(.subheadline.weight(active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.primary : OolongTheme.secondaryText)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background {
+                            if active {
+                                Capsule()
+                                    .fill(OolongTheme.emphasisSoft)
+                                    .matchedGeometryEffect(id: "capsule", in: namespace)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(OolongTheme.inset, in: Capsule())
     }
 }
