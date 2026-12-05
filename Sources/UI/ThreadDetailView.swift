@@ -77,116 +77,7 @@ struct ThreadDetailView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    headerTop
-
-                    if let op = opPost {
-                        opBody(op)
-                    }
-
-                    if let poll = current.poll {
-                        PollView(
-                            poll: poll,
-                            threadId: current.id,
-                            forumId: forumId,
-                            onNeedLogin: { sheet = .login },
-                            onVoted: { await reload() }
-                        )
-                    }
-
-                    if opPost != nil {
-                        actionPills
-                    }
-
-                    if let errorMessage {
-                        ErrorBanner(message: errorMessage) { Task { await reload() } }
-                            .padding(.vertical, 8)
-                    }
-                    if let toast {
-                        Text(toast)
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(OolongTheme.accentText)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
-                            .padding(.horizontal, OolongTheme.padding)
-                            .padding(.vertical, 6)
-                    }
-
-                    if !posts.isEmpty {
-                        replyHeaderRow
-                    }
-
-                    if posts.isEmpty && isLoading {
-                        // The first load is a full-page spinner, not an inline row.
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: 400)
-                    }
-
-                    ForEach(floors) { post in
-                        PostCell(
-                            post: post,
-                            agreedPosts: agreedPosts,
-                            isOriginalPoster: post.author?.id == current.author?.id && current.author != nil,
-                            expandedSubPosts: expanded[post.id],
-                            isLoadingFloor: loadingFloor == post.id,
-                            canDelete: post.author?.id == account.session?.uidValue || isOwnThread,
-                            onExpand: { Task { await expandFloor(post) } },
-                            onReply: {
-                                guard account.isSignedIn else { sheet = .login; return }
-                                sheet = .composer(replyTo: post)
-                            },
-                            onAgree: { Task { await agree(post) } },
-                            onAgreeSub: { sub in Task { await agreeSub(sub) } },
-                            onDelete: { confirmDelete = post },
-                            onOpenImage: { index in
-                                // The viewer pages through every picture the thread has
-                                // loaded so far, not just this post's, as the thread's
-                                // own picture page does.
-                                let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
-                                viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index, threadId: current.id, forumId: forumId, loadReplies: settings.viewerLoadsReplyImages, loadSubReplies: settings.viewerLoadsSubReplyImages)
-                            },
-                            onOpenSubImage: { images, index in
-                                viewerRequest = ViewerRequest(images: images, startIndex: index)
-                            },
-                            onOpenVideo: { video in
-                                playingVideo = video
-                            },
-                            showMedia: !settings.hideMedia
-                        )
-                        .task {
-                            if post.id == floors.last?.id { await loadMore() }
-                        }
-                    }
-
-                    if posts.isEmpty && !isLoading && errorMessage == nil {
-                        EmptyHint(
-                            title: "这里还没有楼层",
-                            systemImage: "text.bubble",
-                            detail: "下拉可以刷新"
-                        )
-                        .listRowSeparator(.hidden)
-                    }
-
-                    if !posts.isEmpty {
-                        if isLoading {
-                            LoadMoreFooter(isLoading: true)
-                        } else if let errorMessage {
-                            LoadMoreFooter(errorMessage: errorMessage, retry: { Task { await loadMore() } })
-                        } else if !hasMore {
-                            LoadMoreFooter()
-                        }
-                    }
-                }
-                .safeAreaInset(edge: .bottom) {
-                    // The reply capsule floats above the tab bar; the list needs room
-                    // to scroll its last floor above it (the tab bar's own 84 pt inset
-                    // covers the pill, this covers the capsule).
-                    Color.clear.frame(height: settings.hideReply ? 0 : 80)
-                }
-            }
-            .background(OolongTheme.background)
+            scrollContent
 
             if !settings.hideReply {
                 replyCapsule
@@ -350,6 +241,135 @@ struct ThreadDetailView: View {
                 if let post = confirmDelete { Task { await delete(post) } }
             }
             Button("取消", role: .cancel) { confirmDelete = nil }
+        }
+    }
+
+    private var scrollContent: some View {
+        ScrollView {
+            threadContent
+        }
+        .background(OolongTheme.background)
+    }
+
+    /// The scrollable thread: the opening post, the poll, the pills, the floors.
+    /// A separate property so the compiler type-checks it on its own: the whole
+    /// body as one expression blew the type-check budget (run #51).
+    private var threadContent: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+                    headerTop
+
+                    if let op = opPost {
+                        opBody(op)
+                    }
+
+                    if let poll = current.poll {
+                        PollView(
+                            poll: poll,
+                            threadId: current.id,
+                            forumId: forumId,
+                            onNeedLogin: { sheet = .login },
+                            onVoted: { await reload() }
+                        )
+                    }
+
+                    if opPost != nil {
+                        actionPills
+                    }
+
+                    if let errorMessage {
+                        ErrorBanner(message: errorMessage) { Task { await reload() } }
+                            .padding(.vertical, 8)
+                    }
+                    if let toast {
+                        Text(toast)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(OolongTheme.accentText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                            .padding(.horizontal, OolongTheme.padding)
+                            .padding(.vertical, 6)
+                    }
+
+                    if !posts.isEmpty {
+                        replyHeaderRow
+                    }
+
+                    if posts.isEmpty && isLoading {
+                        // The first load is a full-page spinner, not an inline row.
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 400)
+                    }
+
+                    floorList
+                    if posts.isEmpty && !isLoading && errorMessage == nil {
+                        EmptyHint(
+                            title: "这里还没有楼层",
+                            systemImage: "text.bubble",
+                            detail: "下拉可以刷新"
+                        )
+                        .listRowSeparator(.hidden)
+                    }
+
+                    if !posts.isEmpty {
+                        listFooter
+                    }
+        }
+        .safeAreaInset(edge: .bottom) {
+            // The reply capsule floats above the tab bar; the list needs room
+            // to scroll its last floor above it (the tab bar's own 84 pt inset
+            // covers the pill, this covers the capsule).
+            Color.clear.frame(height: settings.hideReply ? 0 : 80)
+        }
+    }
+
+    private var floorList: some View {
+                    ForEach(floors) { post in
+                        PostCell(
+                            post: post,
+                            agreedPosts: agreedPosts,
+                            isOriginalPoster: post.author?.id == current.author?.id && current.author != nil,
+                            expandedSubPosts: expanded[post.id],
+                            isLoadingFloor: loadingFloor == post.id,
+                            canDelete: post.author?.id == account.session?.uidValue || isOwnThread,
+                            onExpand: { Task { await expandFloor(post) } },
+                            onReply: {
+                                guard account.isSignedIn else { sheet = .login; return }
+                                sheet = .composer(replyTo: post)
+                            },
+                            onAgree: { Task { await agree(post) } },
+                            onAgreeSub: { sub in Task { await agreeSub(sub) } },
+                            onDelete: { confirmDelete = post },
+                            onOpenImage: { index in
+                                // The viewer pages through every picture the thread has
+                                // loaded so far, not just this post's, as the thread's
+                                // own picture page does.
+                                let before = posts.prefix(while: { $0.id != post.id }).flatMap { $0.images }.count
+                                viewerRequest = ViewerRequest(images: posts.flatMap { $0.images }, startIndex: before + index, threadId: current.id, forumId: forumId, loadReplies: settings.viewerLoadsReplyImages, loadSubReplies: settings.viewerLoadsSubReplyImages)
+                            },
+                            onOpenSubImage: { images, index in
+                                viewerRequest = ViewerRequest(images: images, startIndex: index)
+                            },
+                            onOpenVideo: { video in
+                                playingVideo = video
+                            },
+                            showMedia: !settings.hideMedia
+                        )
+                        .task {
+                            if post.id == floors.last?.id { await loadMore() }
+                        }
+                    }
+    }
+
+    private var listFooter: some View {
+        Group {
+            if isLoading {
+                LoadMoreFooter(isLoading: true)
+            } else if let errorMessage {
+                LoadMoreFooter(errorMessage: errorMessage, retry: { Task { await loadMore() } })
+            } else if !hasMore {
+                LoadMoreFooter()
+            }
         }
     }
 
