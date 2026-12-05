@@ -29,7 +29,7 @@ struct ForumHomeView: View {
         return pinnedForums + rest
     }
 
-    private var visibleRecents: [String] {
+    private var visibleRecents: [VisitedForum] {
         recentsExpanded ? recents : Array(recents.prefix(5))
     }
 
