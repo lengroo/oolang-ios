@@ -9,7 +9,7 @@ struct ForumHomeView: View {
     @ObservedObject private var router = Router.shared
 
     @State private var keyword = ""
-    @State private var recents: [String] = ForumRecents.load()
+    @State private var recents: [VisitedForum] = ForumRecents.load()
     @State private var recentsExpanded = false
     @State private var followed: [ForumSummary] = []
     @State private var loadingFollowed = false
@@ -44,16 +44,20 @@ struct ForumHomeView: View {
         NavigationStack(path: $path) {
             List {
                 searchRow
+                // Upstream puts the visited forums directly under the search
+                // box, before the followed list; the port had them at the
+                // bottom, past twenty followed forums, where they were never seen.
+                recentsSection
                 if account.isSignedIn {
                     followedSection
                 } else {
                     signedOutSection
                 }
-                recentsSection
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
+            .tabSwipe()
             .navigationTitle("首页")
             .navigationDestination(for: String.self) { name in
                 ForumThreadListView(forumName: name)
@@ -123,6 +127,12 @@ struct ForumHomeView: View {
                 if router.reselectedTab == 0 {
                     Task { await loadFollowed(force: true) }
                 }
+            }
+            .onChange(of: router.selectedTab) { value in
+                // Visits recorded from other tabs (a forum opened from 动态
+                // or 搜索) land in UserDefaults; re-read them when coming
+                // back to 首页 so 最近逛过 is never stale.
+                if value == 0 { recents = ForumRecents.load() }
             }
         }
     }
@@ -200,9 +210,14 @@ struct ForumHomeView: View {
                         FollowedForumGridCell(
                             forum: forum,
                             pinned: settings.pinnedForumIds.contains(forum.id),
-                            onOpen: { open(forum.name) },
+                            onOpen: { open(forum.name, avatar: forum.avatar) },
                             onTogglePin: { togglePin(forum) },
-                            onUnfollow: { confirmUnfollow = forum }
+                            onUnfollow: {
+                                // Presenting the confirmation from a context-menu
+                                // action is dropped while the menu is still
+                                // dismissing, so hand it to the next run-loop turn.
+                                Task { @MainActor in confirmUnfollow = forum }
+                            }
                         )
                     }
                 }
@@ -309,15 +324,13 @@ struct ForumHomeView: View {
                     columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
                     spacing: 12
                 ) {
-                    ForEach(visibleRecents, id: \.self) { name in
+                    ForEach(visibleRecents, id: \.name) { recent in
                         Button {
-                            open(name)
+                            open(recent.name, avatar: recent.avatar)
                         } label: {
                             VStack(spacing: 6) {
-                                // Recents only keep the name, so the avatar is the
-                                // first character in a rounded square, not a photo.
-                                AvatarView(url: nil, name: name, size: 56, ring: true, roundedRect: true)
-                                Text(name)
+                                AvatarView(url: recent.avatarURL, name: recent.name, size: 56, ring: true, roundedRect: true)
+                                Text(recent.name)
                                     .font(.system(size: 12))
                                     .lineLimit(1)
                                     .frame(maxWidth: 64)
@@ -326,7 +339,7 @@ struct ForumHomeView: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button(role: .destructive) {
-                                recents.removeAll { $0 == name }
+                                recents.removeAll { $0.name == recent.name }
                                 ForumRecents.save(recents)
                             } label: {
                                 Label("从最近逛过删除", systemImage: "trash")
@@ -352,13 +365,11 @@ struct ForumHomeView: View {
 
     // MARK: - Work
 
-    private func open(_ name: String) {
+    private func open(_ name: String, avatar: String? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        recents.removeAll { $0 == trimmed }
-        recents.insert(trimmed, at: 0)
-        if recents.count > 12 { recents.removeLast(recents.count - 12) }
-        ForumRecents.save(recents)
+        ForumRecents.record(name: trimmed, avatar: avatar)
+        recents = ForumRecents.load()
         keyword = ""
         path.append(trimmed)
     }
@@ -442,6 +453,11 @@ struct FollowedForumGridCell: View {
     let onTogglePin: () -> Void
     let onUnfollow: () -> Void
 
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
+
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
@@ -493,15 +509,47 @@ struct FollowedForumGridCell: View {
     }
 }
 
+/// A forum the account opened lately, with the avatar the forum page shows.
+/// Upstream keeps name, title and avatar for each visit; the port used to keep
+/// only the name, which is why 最近逛过 showed a letter tile instead of the logo.
+struct VisitedForum: Codable, Hashable {
+    var name: String
+    /// The avatar URL string, nil when the visit was recorded before the forum
+    /// page had loaded its avatar.
+    var avatar: String?
+
+    var avatarURL: URL? { avatar.flatMap { $0.isEmpty ? nil : URL(string: $0) } }
+}
+
 /// The forums read on this device, newest first.
 enum ForumRecents {
     private static let key = "recents.forums"
 
-    static func load() -> [String] {
-        UserDefaults.standard.stringArray(forKey: key) ?? []
+    static func load() -> [VisitedForum] {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode([VisitedForum].self, from: data) {
+            return saved
+        }
+        // The old shape: a plain list of names, with no avatar. It reads back
+        // as entries with no avatar, and the next save rewrites it as JSON.
+        let names = UserDefaults.standard.stringArray(forKey: key) ?? []
+        return names.map { VisitedForum(name: $0, avatar: nil) }
     }
 
-    static func save(_ names: [String]) {
-        UserDefaults.standard.set(names, forKey: key)
+    static func save(_ recents: [VisitedForum]) {
+        if let data = try? JSONEncoder().encode(recents) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    /// Records a visit: the forum moves to the top, keeping the avatar it
+    /// already had when the new call carries none.
+    static func record(name: String, avatar: String?) {
+        var recents = load()
+        let oldAvatar = recents.first { $0.name == name }?.avatar
+        recents.removeAll { $0.name == name }
+        recents.insert(VisitedForum(name: name, avatar: avatar ?? oldAvatar), at: 0)
+        if recents.count > 12 { recents.removeLast(recents.count - 12) }
+        save(recents)
     }
 }

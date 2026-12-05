@@ -121,6 +121,7 @@ struct ExploreView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
+            .tabSwipe()
             .refreshable { await reload(showRefreshToast: true) }
             // The first open always loads: the refresh setting only decides whether
             // coming back to this tab reloads it, never whether it loads at all.
@@ -437,6 +438,11 @@ struct ExploreRow: View {
     var onBlockForum: (() -> Void)?
     var showDislike: Bool = false
 
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
+
     /// The like count as shown: the server's number, moved by one when this row's
     /// like button flipped the state away from what the server said.
     private var shownAgreeNum: Int {
@@ -512,12 +518,16 @@ struct ExploreRow: View {
 
             // The action row, in upstream's order: the forum chip on the left, then
             // 分享 / 回复 / 点赞. A zero count shows the word, not a zero.
+            // A Label stacks its icon above its title when it is squeezed, which
+            // is how the counts ended up one digit per line; an explicit row
+            // truncates instead, and the buttons take their full width first.
             HStack(spacing: 18) {
                 if !thread.forumName.isEmpty {
                     // The feed sends no forum avatar, so the chip is text only: the
                     // name with its 吧 suffix, 13pt medium, on the inset surface.
                     Text("\(thread.forumName)吧")
                         .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .frame(minHeight: 28)
@@ -526,23 +536,35 @@ struct ExploreRow: View {
                 }
                 Spacer()
                 ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
-                    Label("分享", systemImage: "square.and.arrow.up")
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.up")
+                        Text("分享").lineLimit(1)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
                 Button(action: { onOpenThread?() }) {
-                    Label(thread.replyNum > 0 ? thread.replyNum.abbreviated : "回复", systemImage: "bubble.right")
-                        .font(.caption2)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                    HStack(spacing: 4) {
+                        Image(systemName: "bubble.right")
+                        Text(thread.replyNum > 0 ? thread.replyNum.abbreviated : "回复").lineLimit(1)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(OolongTheme.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
                 Button(action: { onAgree?() }) {
-                    Label(shownAgreeNum > 0 ? shownAgreeNum.abbreviated : "点赞", systemImage: isLiked ? "heart.fill" : "heart")
-                        .font(.caption2)
-                        .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
+                    HStack(spacing: 4) {
+                        Image(systemName: isLiked ? "heart.fill" : "heart")
+                        Text(shownAgreeNum > 0 ? shownAgreeNum.abbreviated : "点赞").lineLimit(1)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
             }
             .padding(.top, 2)
         }

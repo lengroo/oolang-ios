@@ -9,6 +9,10 @@ struct PollView: View {
     let onVoted: () async -> Void
 
     @EnvironmentObject private var account: AccountModel
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var selected: Set<Int> = []
     @State private var voting = false
     @State private var justVoted = false

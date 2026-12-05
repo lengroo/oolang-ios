@@ -61,6 +61,7 @@ struct MeView: View {
                 .padding(16)
             }
             .background(OolongTheme.background)
+            .tabSwipe()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

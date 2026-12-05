@@ -550,7 +550,13 @@ struct ForumThreadListView: View {
             if let detail = result.forum, detail.id != 0 {
                 forum = detail
                 following = detail.isLike
-                if next == 1 { Task { await loadSignState() } }
+                if next == 1 {
+                    // Opening a forum is a visit: record it with the avatar the
+                    // page itself carries, so 最近逛过 shows the real logo and
+                    // fills in from every tab, not just from 首页.
+                    ForumRecents.record(name: detail.name, avatar: detail.avatar)
+                    Task { await loadSignState() }
+                }
             }
             if !result.tabs.isEmpty { tabs = result.tabs }
             let fresh = result.threads.filter { thread in
@@ -582,6 +588,11 @@ struct ForumHeaderView: View {
     var onOpenRules: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -720,32 +731,48 @@ struct ThreadRowView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
+
     /// The row's actions, without the spacer: at accessibility text sizes the row
     /// stacks them vertically instead of truncating or crowding them on one line.
     @ViewBuilder
     private var actionsContent: some View {
+        // A Label stacks its icon above its title when it is squeezed; an
+        // explicit row truncates instead (see ExploreRow's action row).
         ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
-            Label("分享", systemImage: "square.and.arrow.up")
-                .font(.caption2)
-                .foregroundStyle(OolongTheme.secondaryText)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: "square.and.arrow.up")
+                Text("分享").lineLimit(1)
+            }
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         Button(action: { onOpenThread?() }) {
-            Label(thread.replyNum > 0 ? thread.replyNum.abbreviated : "回复", systemImage: "bubble.right")
-                .font(.caption2)
-                .foregroundStyle(OolongTheme.secondaryText)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: "bubble.right")
+                Text(thread.replyNum > 0 ? thread.replyNum.abbreviated : "回复").lineLimit(1)
+            }
+            .font(.caption2)
+            .foregroundStyle(OolongTheme.secondaryText)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         Button(action: { onAgree?() }) {
-            Label(shownAgreeNum > 0 ? shownAgreeNum.abbreviated : "点赞", systemImage: isLiked ? "heart.fill" : "heart")
-                .font(.caption2)
-                .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: isLiked ? "heart.fill" : "heart")
+                Text(shownAgreeNum > 0 ? shownAgreeNum.abbreviated : "点赞").lineLimit(1)
+            }
+            .font(.caption2)
+            .foregroundStyle(isLiked ? OolongTheme.accentText : OolongTheme.secondaryText)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

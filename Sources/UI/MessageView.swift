@@ -20,6 +20,11 @@ struct MessageView: View {
     @State private var errorMessage: String?
     @State private var selectedThread: ThreadSummary?
 
+    // Observes the theme: the accent tokens read SettingsStore, and this tab
+    // is the one that did not observe it, so it kept the old accent after a
+    // theme switch until something else re-rendered it.
+    @ObservedObject private var settings = SettingsStore.shared
+
     init(mode: Mode = .replyMe) {
         self.mode = mode
     }
@@ -129,6 +134,7 @@ struct MessageView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
+            .tabSwipe()
             .onAppear { selected = mode }
             .task { await reload() }
             .onChange(of: selected) { _ in Task { await reload() } }

@@ -791,6 +791,11 @@ struct PostCell: View {
     let onOpenVideo: (TiebaVideo) -> Void
     let showMedia: Bool
 
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
+
     private var isAgreed: Bool { agreedPosts.contains(post.id) }
 
     /// Floors show a few replies; "楼中楼默认折叠" hides even those until the cell is expanded.
@@ -995,6 +1000,11 @@ struct SubReplyRow: View {
     let onOpenImage: ([RichContent], Int) -> Void
 
     @State private var expanded = false
+
+    // Observes the theme: the accent tokens read SettingsStore, and a row
+    // that does not observe it keeps the old accent after a theme switch
+    // until something else re-renders it.
+    @ObservedObject private var settings = SettingsStore.shared
 
     /// The like count, adjusted by a tap until the next reload re-reads it.
     private var shownAgreeNum: Int {

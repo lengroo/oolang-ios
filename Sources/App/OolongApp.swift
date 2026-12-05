@@ -89,7 +89,7 @@ struct RootView: View {
                 Color.clear.frame(height: 84)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 HStack(spacing: 2) {
                     ForEach(tabs, id: \.index) { item in
                         tabButton(item)
@@ -107,15 +107,15 @@ struct RootView: View {
                     showSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 64, height: 64)
                         .background(OolongTheme.accentDeep, in: Circle())
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
                 }
                 .accessibilityLabel("搜索")
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .padding(.bottom, 6)
         }
         .task {
@@ -162,10 +162,10 @@ struct RootView: View {
                 ZStack(alignment: .topTrailing) {
                     if item.index == 3, account.isSignedIn,
                        let url = account.user?.portraitURL ?? account.session?.portraitURL {
-                        AvatarView(url: url, name: account.user?.displayName ?? "我", size: 22, ring: true)
+                        AvatarView(url: url, name: account.user?.displayName ?? "我", size: 24, ring: true)
                     } else {
                         Image(systemName: item.systemImage)
-                            .font(.system(size: 20, weight: active ? .semibold : .regular))
+                            .font(.system(size: 24, weight: active ? .semibold : .regular))
                     }
                     if item.index == 2, unreadCount > 0 {
                         CountPill(count: unreadCount)

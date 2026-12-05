@@ -388,3 +388,36 @@ struct CapsuleTabRow<T: Hashable>: View {
         .background(OolongTheme.inset, in: Capsule())
     }
 }
+
+/// Swipe left/right on a tab's root page to move to the next/previous tab.
+/// It is attached to the tab's own root list, not to the tab bar: a pushed
+/// detail covers the root, so a swipe there stays the system's back gesture
+/// and never changes tabs mid-thread. The gesture runs alongside the list's
+/// scroll, so vertical scrolling is untouched; only a clearly horizontal,
+/// far-enough swipe moves.
+struct TabSwipeModifier: ViewModifier {
+    @ObservedObject private var router = Router.shared
+    @ObservedObject private var settings = SettingsStore.shared
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > 60, abs(dx) > abs(dy) * 2 else { return }
+                    var order = [0, 1, 2, 3]
+                    if settings.hideExplore { order.removeAll { $0 == 1 } }
+                    guard let current = order.firstIndex(of: router.selectedTab) else { return }
+                    let next = dx < 0 ? current + 1 : current - 1
+                    guard next >= 0, next < order.count else { return }
+                    router.selectedTab = order[next]
+                }
+        )
+    }
+}
+
+extension View {
+    /// Swipe left/right to switch tabs, on a tab's root page.
+    func tabSwipe() -> some View { modifier(TabSwipeModifier()) }
+}
