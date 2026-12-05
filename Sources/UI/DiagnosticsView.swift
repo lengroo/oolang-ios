@@ -14,6 +14,7 @@ struct DiagnosticsView: View {
                 Text("暂无记录：网络失败、登录失效、验证码和签到结果会记在这里。")
                     .font(.footnote)
                     .foregroundStyle(OolongTheme.secondaryText)
+                    .transition(.opacity)
             }
             ForEach(store.entries) { event in
                 VStack(alignment: .leading, spacing: 4) {
@@ -39,6 +40,7 @@ struct DiagnosticsView: View {
                 }
             }
         }
+        .animation(OolongMotion.settle, value: store.entries.count)
         .navigationTitle("诊断日志")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -60,7 +62,7 @@ struct DiagnosticsView: View {
             }
         }
         .confirmationDialog("清空诊断日志？", isPresented: $showClearConfirm) {
-            Button("清空", role: .destructive) { store.clear() }
+            Button("清空", role: .destructive) { withAnimation(OolongMotion.dismiss) { store.clear() } }
             Button("取消", role: .cancel) {}
         }
     }

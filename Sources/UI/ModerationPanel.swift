@@ -81,8 +81,11 @@ struct ModerationPanel: View {
                             .font(.footnote)
                             .foregroundStyle(OolongTheme.accentText)
                     }
+                    .transition(.opacity)
                 }
             }
+            .animation(OolongMotion.fadeIn, value: notice)
+            .animation(OolongMotion.fadeIn, value: busy)
             .navigationTitle("吧务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -119,23 +122,23 @@ struct ModerationPanel: View {
 
     private func deleteThread() async {
         guard let tbs = account.session?.tbs else {
-            notice = "登录状态缺少 tbs，重新登录一次再试"
+            withAnimation(OolongMotion.fadeIn) { notice = "登录状态缺少 tbs，重新登录一次再试" }
             return
         }
         busy = true
         defer { busy = false }
         do {
             try await FormAPI.shared.deleteThread(threadId: threadId, forumId: forumId, tbs: tbs)
-            notice = "主题已删除"
+            withAnimation(OolongMotion.fadeIn) { notice = "主题已删除" }
             await onChanged()
         } catch {
-            notice = error.localizedDescription
+            withAnimation(OolongMotion.fadeIn) { notice = error.localizedDescription }
         }
     }
 
     private func deletePost(_ post: PostModel) async {
         guard let tbs = account.session?.tbs else {
-            notice = "登录状态缺少 tbs，重新登录一次再试"
+            withAnimation(OolongMotion.fadeIn) { notice = "登录状态缺少 tbs，重新登录一次再试" }
             return
         }
         busy = true
@@ -148,10 +151,10 @@ struct ModerationPanel: View {
                 forumId: forumId,
                 tbs: tbs
             )
-            notice = "\(post.floor) 楼已删除"
+            withAnimation(OolongMotion.fadeIn) { notice = "\(post.floor) 楼已删除" }
             await onChanged()
         } catch {
-            notice = error.localizedDescription
+            withAnimation(OolongMotion.fadeIn) { notice = error.localizedDescription }
         }
     }
 }

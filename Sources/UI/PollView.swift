@@ -64,18 +64,21 @@ struct PollView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(OolongTheme.accentDeep)
+                .animation(OolongMotion.fadeIn, value: voting)
                 .disabled(selected.isEmpty || voting)
             }
             if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
                     .foregroundStyle(OolongTheme.errorText)
+                    .transition(.opacity)
             }
         }
         .padding(12)
         .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.cardRadius, style: .continuous))
         .padding(.horizontal, OolongTheme.padding)
         .padding(.vertical, 8)
+        .animation(OolongMotion.settle, value: showsResults)
     }
 
     private func optionRow(_ option: PollOption) -> some View {
@@ -85,14 +88,16 @@ struct PollView: View {
         let isSelected = selected.contains(option.id)
         return Button {
             guard !showsResults else { return }
-            if poll.isMulti {
-                if isSelected {
-                    selected.remove(option.id)
+            withAnimation(OolongMotion.snap) {
+                if poll.isMulti {
+                    if isSelected {
+                        selected.remove(option.id)
+                    } else {
+                        selected.insert(option.id)
+                    }
                 } else {
-                    selected.insert(option.id)
+                    selected = [option.id]
                 }
-            } else {
-                selected = [option.id]
             }
         } label: {
             HStack(spacing: 8) {
@@ -105,6 +110,7 @@ struct PollView: View {
                     Text("\(Int(share * 100))%")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(OolongTheme.secondaryText)
+                        .contentTransition(.numericText())
                 } else if !option.image.isEmpty {
                     PhotoImage(url: URL(string: option.image))
                         .frame(width: 44, height: 44)
@@ -137,7 +143,7 @@ struct PollView: View {
         defer { voting = false }
         do {
             try await ProtobufAPI.shared.vote(threadId: threadId, forumId: forumId, optionIds: Array(selected))
-            justVoted = true
+            withAnimation(OolongMotion.settle) { justVoted = true }
             errorMessage = nil
             await onVoted()
         } catch {

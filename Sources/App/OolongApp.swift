@@ -41,6 +41,11 @@ struct RootView: View {
     @State private var mountedTabs: Set<Int> = [0]
     @State private var showSearch = false
 
+    /// The floating bar only shows on a tab page: when the selected tab has
+    /// pushed a page, the bar slides away. Each tab reports its pushed depth
+    /// into router.tabDepths.
+    private var showBar: Bool { (router.tabDepths[tab] ?? 0) == 0 }
+
     private var tabs: [(index: Int, label: String, systemImage: String)] {
         var list: [(index: Int, label: String, systemImage: String)] = [(0, "首页", "house")]
         if !settings.hideExplore {
@@ -51,6 +56,19 @@ struct RootView: View {
         return list
     }
 
+    /// A tab's horizontal offset: its place in the tab order relative to the
+    /// selected tab, in pages, plus the in-progress swipe's translation. The
+    /// selected tab sits at 0; its neighbours sit a page off-screen, so the
+    /// content follows the finger while swiping, the way upstream's pager does.
+    private func tabOffset(_ index: Int) -> CGFloat {
+        var order = [0, 1, 2, 3]
+        if settings.hideExplore { order.removeAll { $0 == 1 } }
+        let width = UIScreen.main.bounds.width
+        let current = order.firstIndex(of: tab) ?? 0
+        let place = order.firstIndex(of: index) ?? 0
+        return CGFloat(place - current) * width + router.dragOffset
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             // The four tabs, kept alive once visited. A TabView is deliberately
@@ -59,30 +77,36 @@ struct RootView: View {
             // floating pill even when the bar itself is hidden
             // (.toolbar(.hidden, for: .tabBar) does not remove it on this iOS).
             // A plain switch would destroy a tab's state on every leave, so the
-            // tabs stay mounted once visited and only the selected one is
-            // visible and hit-testable.
+            // tabs stay mounted once visited. Each sits a page off-screen by
+            // its place in the tab order and only the selected one is
+            // hit-testable; a swipe offsets them so the content follows the
+            // finger, the way upstream's pager does.
             ZStack {
                 if mountedTabs.contains(0) {
                     ForumHomeView()
-                        .opacity(tab == 0 ? 1 : 0)
+                        .offset(x: tabOffset(0))
                         .allowsHitTesting(tab == 0)
                 }
                 if !settings.hideExplore, mountedTabs.contains(1) {
                     ExploreView()
-                        .opacity(tab == 1 ? 1 : 0)
+                        .offset(x: tabOffset(1))
                         .allowsHitTesting(tab == 1)
                 }
                 if mountedTabs.contains(2) {
                     MessageView()
-                        .opacity(tab == 2 ? 1 : 0)
+                        .offset(x: tabOffset(2))
                         .allowsHitTesting(tab == 2)
                 }
                 if mountedTabs.contains(3) {
                     MeView()
-                        .opacity(tab == 3 ? 1 : 0)
+                        .offset(x: tabOffset(3))
                         .allowsHitTesting(tab == 3)
                 }
             }
+            // The pages slide, the way upstream's pager does: a tab change
+            // animates the offsets, while the swipe itself only moves
+            // dragOffset, so the content follows the finger with no lag.
+            .animation(.easeInOut(duration: 0.25), value: tab)
             // The pill floats over the content, so the lists need room at the
             // bottom or their last row would slide underneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -123,6 +147,13 @@ struct RootView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
+            // The bar only belongs on a tab page: once a tab pushes a page
+            // (forum, thread, profile, settings...), it slides away so the
+            // pushed page has the whole screen, the way upstream does.
+            .opacity(showBar ? 1 : 0)
+            .offset(y: showBar ? 0 : 120)
+            .allowsHitTesting(showBar)
+            .animation(.easeInOut(duration: 0.25), value: showBar)
         }
         .task {
             await account.refreshUser()
@@ -143,6 +174,9 @@ struct RootView: View {
         }
         .onChange(of: tab) { value in
             mountedTabs.insert(value)
+        }
+        .onChange(of: router.dragTarget) { value in
+            if let value { mountedTabs.insert(value) }
         }
         // Hiding 动态 while it is selected leaves a blank tab: the selection
         // would point at a tab that no longer exists, so move back to 首页.

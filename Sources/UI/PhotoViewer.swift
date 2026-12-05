@@ -97,12 +97,14 @@ struct PhotoImage: View {
     @State private var asked = false
     @ObservedObject private var network = NetworkMonitor.shared
 
-    /// A picture waits for a tap when the setting says never to fetch on its own, or asks for a
-    /// tap on cellular because "仅 Wi-Fi 加载大图" is chosen.
+    /// A picture waits for a tap when the setting says never to fetch on its own (始终无图),
+    /// or asks for a tap on cellular because 智能无图 is chosen. 智能省流量 and 始终高质量
+    /// both load on their own: the copy choice between them (small vs best) lives in the
+    /// list thumbnails, which this viewer does not control.
     private var waitsForTap: Bool {
         guard !asked else { return false }
         switch SettingsStore.shared.imageLoadType {
-        case 2: return true
+        case 3: return true
         case 1: return !network.isOnWiFi
         default: return false
         }
@@ -121,6 +123,7 @@ struct PhotoImage: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
             } else if loader.failed {
                 Color(uiColor: .tertiarySystemFill)
                     .overlay(
@@ -143,6 +146,7 @@ struct PhotoImage: View {
             }
         }
         .overlay(Color.black.opacity(dimming).allowsHitTesting(false))
+        .animation(OolongMotion.fadeIn, value: loader.image != nil)
         .task(id: url) {
             // A new address in the same row is a new picture: the tap that released the last one
             // must not release this one too.
@@ -318,7 +322,7 @@ struct PhotoViewer: View {
             .statusBarHidden()
             .onChange(of: index) { _ in
                 zoomed = false
-                notice = nil
+                withAnimation(OolongMotion.fadeOut) { notice = nil }
                 // Near the end of the pictures loaded so far: fetch the next page now,
                 // so the swipe after this one still has a picture waiting.
                 if index >= images.count - 3 {
@@ -359,7 +363,7 @@ struct PhotoViewer: View {
                 if next == index, index == images.count - 1, value.translation.width < -80 {
                     Task { await loadMoreReplies() }
                 }
-                withAnimation(.easeOut(duration: 0.25)) {
+                withAnimation(OolongMotion.page) {
                     index = next
                     dragX = 0
                 }
@@ -390,6 +394,7 @@ struct PhotoViewer: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(.black.opacity(0.45), in: Capsule())
+                    .contentTransition(.numericText())
             }
 
             Spacer()
@@ -423,6 +428,7 @@ struct PhotoViewer: View {
                 Text("\(current.width) × \(current.height)")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.7))
+                    .contentTransition(.opacity)
             }
             Spacer()
             if let current, let link = URL(string: current.link), !current.link.isEmpty {
@@ -452,15 +458,15 @@ struct PhotoViewer: View {
         }
 
         guard let picture = image else {
-            notice = "图片还没下载好"
+            withAnimation(OolongMotion.fadeIn) { notice = "图片还没下载好" }
             return
         }
 
         do {
             try await PhotoSaver.save(picture)
-            notice = "已保存到相册"
+            withAnimation(OolongMotion.fadeIn) { notice = "已保存到相册" }
         } catch {
-            notice = error.localizedDescription
+            withAnimation(OolongMotion.fadeIn) { notice = error.localizedDescription }
         }
     }
 }
@@ -526,11 +532,13 @@ struct ZoomableImage: View {
                         scale = min(4, max(1, baseScale * value))
                     }
                     .onEnded { _ in
-                        if scale <= 1.01 { reset() } else { baseScale = scale }
+                        if scale <= 1.01 {
+                            withAnimation(OolongMotion.snap) { reset() }
+                        } else { baseScale = scale }
                     }
             )
             .onTapGesture(count: 2) {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(OolongMotion.snap) {
                     if scale > 1 {
                         reset()
                     } else {

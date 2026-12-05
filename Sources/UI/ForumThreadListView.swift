@@ -21,6 +21,7 @@ struct ForumThreadListView: View {
     @State private var didLoad = false
     @State private var viewerRequest: ViewerRequest?
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var blockRules = BlockRuleStore.shared
     /// The like and open actions for this list's rows.
     @StateObject private var rowActions = ThreadRowActions()
     @State private var following = false
@@ -89,6 +90,7 @@ struct ForumThreadListView: View {
                             .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
+                            .transition(OolongMotion.swap)
                         }
                     }
 
@@ -96,7 +98,26 @@ struct ForumThreadListView: View {
                     // and stay out of the main list below.
                     if !pinnedThreads.isEmpty {
                         Section {
-                            ForEach(pinnedThreads.prefix(pinnedExpanded ? pinnedThreads.count : min(2, pinnedThreads.count))) { thread in
+                            // 置顶折叠 opens the section as one row ("置顶（N）") instead of
+                            // showing the first two threads.
+                            if settings.forumTopsFolded, !pinnedExpanded {
+                                Button {
+                                    withAnimation(OolongMotion.settle) { pinnedExpanded = true }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        TagBadge(text: "置顶")
+                                        Text("置顶（\(pinnedThreads.count)）")
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption2)
+                                            .foregroundStyle(OolongTheme.secondaryText)
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                                .buttonStyle(PressButtonStyle(scale: 0.95))
+                            } else {
+                                ForEach(pinnedThreads.prefix(pinnedExpanded ? pinnedThreads.count : min(2, pinnedThreads.count))) { thread in
                                 NavigationLink {
                                     ThreadDetailView(thread: thread, forumName: forumName)
                                 } label: {
@@ -111,7 +132,7 @@ struct ForumThreadListView: View {
                             }
                             if pinnedThreads.count > 2 {
                                 Button {
-                                    pinnedExpanded.toggle()
+                                    withAnimation(OolongMotion.settle) { pinnedExpanded.toggle() }
                                 } label: {
                                     Text(pinnedExpanded ? "收起置顶" : "展开其余 \(pinnedThreads.count - 2) 条置顶")
                                         .font(.footnote.weight(.medium))
@@ -119,7 +140,8 @@ struct ForumThreadListView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 6)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressButtonStyle(scale: 0.95))
+                            }
                             }
                         } header: {
                             Text("置顶")
@@ -137,6 +159,7 @@ struct ForumThreadListView: View {
                             }
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
+                            .transition(.opacity)
                         }
                     }
 
@@ -150,6 +173,7 @@ struct ForumThreadListView: View {
                                 detail: "下拉可以刷新再看一次"
                             )
                             .listRowSeparator(.hidden)
+                            .transition(.opacity)
                         }
                         ForEach(visibleThreads) { thread in
                             threadRow(thread)
@@ -186,20 +210,31 @@ struct ForumThreadListView: View {
                 .background(OolongTheme.background)
                 .id("forumTop")
 
-                Button {
-                    withAnimation { proxy.scrollTo("forumTop", anchor: .top) }
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 56, height: 56)
-                        .background(OolongTheme.accentDeep, in: Circle())
-                        .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                // The floating button follows the 悬浮按钮 setting: hidden by default
+                // (upstream), back to the top, or a refresh.
+                if settings.forumFabFunction != "hide" {
+                    Button {
+                        if settings.forumFabFunction == "refresh" {
+                            Task { await reload() }
+                        } else {
+                            withAnimation { proxy.scrollTo("forumTop", anchor: .top) }
+                        }
+                    } label: {
+                        Image(systemName: settings.forumFabFunction == "refresh" ? "arrow.clockwise" : "arrow.up")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
+                            .background(OolongTheme.accentDeep, in: Circle())
+                            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                    }
+                    .buttonStyle(PressButtonStyle(scale: 0.9))
+                    .accessibilityLabel(settings.forumFabFunction == "refresh" ? "刷新" : "回到顶部")
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 100)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                .accessibilityLabel("回到顶部")
-                .padding(.trailing, 16)
-                .padding(.bottom, 100)
             }
+            .animation(OolongMotion.settle, value: settings.forumFabFunction)
         }
         .navigationTitle(forumName)
         .navigationBarTitleDisplayMode(.inline)
@@ -330,14 +365,14 @@ struct ForumThreadListView: View {
         }
     }
 
-    /// The pinned threads, kept out of the main list.
+    /// The pinned threads, kept out of the main list. Blocked ones are removed like the rest.
     private var pinnedThreads: [ThreadSummary] {
-        threads.filter { $0.isTop }
+        threads.filter { $0.isTop && !blockRules.shouldRemove($0) && !blockRules.shouldHide($0) }
     }
 
     /// The main list, without the pinned threads.
     private var visibleThreads: [ThreadSummary] {
-        threads.filter { !$0.isTop }
+        threads.filter { !$0.isTop && !blockRules.shouldRemove($0) && !blockRules.shouldHide($0) }
     }
 
     /// The tab row: 精华 / 最新 / 热门, then the forum's own tabs. Tapping 最新
@@ -353,6 +388,7 @@ struct ForumThreadListView: View {
                 }
             }
             .padding(.vertical, 2)
+            .animation(OolongMotion.snap, value: selectedTab)
         }
     }
 
@@ -363,7 +399,7 @@ struct ForumThreadListView: View {
             if tab == .latest && selectedTab == .latest {
                 showSortDialog = true
             } else {
-                selectTab(tab)
+                withAnimation(OolongMotion.snap) { selectTab(tab) }
             }
         } label: {
             Text(label)
@@ -375,7 +411,7 @@ struct ForumThreadListView: View {
                 .background(active ? OolongTheme.emphasisSoft : OolongTheme.inset, in: Capsule())
                 .foregroundStyle(active ? Color.primary : OolongTheme.secondaryText)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle(scale: 0.95))
     }
 
     private func selectTab(_ tab: ListTab) {
@@ -460,7 +496,23 @@ struct ForumThreadListView: View {
         NavigationLink {
             ThreadDetailView(thread: thread, forumName: forumName)
         } label: {
-            ThreadRowView(
+            // A blocked thread folds to one row with the reason; tapping it still opens it.
+            if let reason = blockRules.foldedReason(for: thread) {
+                HStack(spacing: 8) {
+                    Image(systemName: "eye.slash")
+                        .foregroundStyle(OolongTheme.secondaryText)
+                    Text("已屏蔽：\(reason)")
+                        .font(.subheadline)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("点开查看")
+                        .font(.caption)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
+                .padding(.vertical, 8)
+            } else {
+                ThreadRowView(
                 thread: thread,
                 onOpenImage: { index in
                     viewerRequest = ViewerRequest(
@@ -482,6 +534,7 @@ struct ForumThreadListView: View {
                 },
                 onOpenThread: { rowActions.selectedThread = thread }
             )
+            }
         }
         .task {
             if thread.id == visibleThreads.last?.id { await loadMore() }
@@ -491,7 +544,7 @@ struct ForumThreadListView: View {
     private func reload() async {
         guard !isLoading else { return }
         page = 0
-        threads = []
+        withAnimation(OolongMotion.fadeOut) { threads = [] }
         hasMore = true
         await loadMore(refresh: true)
     }
@@ -562,7 +615,7 @@ struct ForumThreadListView: View {
             let fresh = result.threads.filter { thread in
                 !threads.contains { $0.id == thread.id }
             }
-            threads.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { threads.append(contentsOf: fresh) }
             page = next
             hasMore = result.page.hasMore && !fresh.isEmpty
         } catch {
@@ -645,12 +698,16 @@ struct ForumHeaderView: View {
                 }) {
                     if busy || signBusy {
                         ProgressView().controlSize(.small)
+                            .transition(.opacity)
                     } else if !isFollowing {
                         Text("关注")
+                            .transition(.opacity)
                     } else if isSignedToday {
                         Label(signedDays > 0 ? "已签 \(signedDays) 天" : "已签", systemImage: "checkmark")
+                            .transition(.opacity)
                     } else {
                         Text("签到")
+                            .transition(.opacity)
                     }
                 }
                 .font(.subheadline.weight(.semibold))
@@ -663,7 +720,10 @@ struct ForumHeaderView: View {
                 .foregroundStyle(
                     (!isFollowing || !isSignedToday) ? Color.white : OolongTheme.accentText
                 )
-                .buttonStyle(.plain)
+                .buttonStyle(PressButtonStyle(scale: 0.98))
+                .animation(OolongMotion.snap, value: isFollowing)
+                .animation(OolongMotion.snap, value: isSignedToday)
+                .animation(OolongMotion.snap, value: busy || signBusy)
                 .disabled(busy || signBusy || (isFollowing && isSignedToday))
                 .accessibilityLabel(!isFollowing ? "关注" : isSignedToday ? "已签到" : "签到")
             }

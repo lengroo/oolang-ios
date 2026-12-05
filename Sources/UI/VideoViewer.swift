@@ -40,7 +40,7 @@ struct VideoCard: View {
             .frame(width: maxWidth, height: maxWidth * 9 / 16)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle(scale: 0.985))
     }
 }
 
@@ -98,8 +98,10 @@ struct VideoViewer: View {
                         .padding(.vertical, 9)
                         .background(.black.opacity(0.72), in: Capsule())
                         .padding(.bottom, 30)
+                        .transition(.opacity)
                 }
             }
+            .animation(OolongMotion.fadeIn, value: notice)
             .onAppear {
                 model.open(video.playURL)
             }
@@ -131,12 +133,13 @@ struct VideoViewer: View {
                 Button {
                     model.togglePlay()
                 } label: {
-                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                    ToggleIcon(checked: model.isPlaying, on: "pause.fill", off: "play.fill")
                         .font(.system(size: 22))
                         .foregroundStyle(.white)
                         .frame(width: 52, height: 52)
                         .background(.white.opacity(0.14), in: Circle())
                 }
+                .buttonStyle(PressButtonStyle(scale: 0.9))
 
                 Spacer()
 
@@ -158,9 +161,9 @@ struct VideoViewer: View {
         do {
             let local = try await VideoDownloader.download(url)
             try await VideoSaver.save(local)
-            notice = "已保存到相册"
+            withAnimation(OolongMotion.fadeIn) { notice = "已保存到相册" }
         } catch {
-            notice = error.localizedDescription
+            withAnimation(OolongMotion.fadeIn) { notice = error.localizedDescription }
         }
     }
 }

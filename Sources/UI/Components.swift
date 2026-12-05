@@ -401,25 +401,64 @@ struct TabSwipeModifier: ViewModifier {
     @ObservedObject private var router = Router.shared
     @ObservedObject private var settings = SettingsStore.shared
 
+    /// One page wide: the swipe never moves a tab past its neighbour.
+    private var pageWidth: CGFloat { UIScreen.main.bounds.width }
+
+    private var order: [Int] {
+        var list = [0, 1, 2, 3]
+        if settings.hideExplore { list.removeAll { $0 == 1 } }
+        return list
+    }
+
     func body(content: Content) -> some View {
         content.simultaneousGesture(
-            DragGesture(minimumDistance: 24)
+            DragGesture(minimumDistance: 10)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    // Only a clearly horizontal drag moves the tabs; a
+                    // vertical drag is the list scrolling.
+                    guard abs(dx) > abs(dy) * 2 else { return }
+                    guard let current = order.firstIndex(of: router.selectedTab) else { return }
+                    let targetIndex = dx < 0 ? current + 1 : current - 1
+                    guard targetIndex >= 0, targetIndex < order.count else {
+                        // Past the first or last tab: resist a little and
+                        // spring back, instead of moving nowhere at all.
+                        router.dragTarget = nil
+                        router.dragOffset = dx * 0.2
+                        return
+                    }
+                    router.dragTarget = order[targetIndex]
+                    router.dragOffset = max(-pageWidth, min(pageWidth, dx))
+                }
                 .onEnded { value in
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    guard abs(dx) > 60, abs(dx) > abs(dy) * 2 else { return }
-                    var order = [0, 1, 2, 3]
-                    if settings.hideExplore { order.removeAll { $0 == 1 } }
-                    guard let current = order.firstIndex(of: router.selectedTab) else { return }
-                    let next = dx < 0 ? current + 1 : current - 1
-                    guard next >= 0, next < order.count else { return }
-                    router.selectedTab = order[next]
+                    guard abs(dx) > 60, abs(dx) > abs(dy) * 2,
+                          let target = router.dragTarget else {
+                        // Not far enough, or not horizontal: snap back.
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            router.dragOffset = 0
+                            router.dragTarget = nil
+                        }
+                        return
+                    }
+                    // Commit: flip the tab and reset the offset in the same
+                    // transaction. The pages' animation on `tab` slides the
+                    // outgoing page out and the incoming page into place, so
+                    // the motion continues from where the finger left it.
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        router.selectedTab = target
+                        router.dragOffset = 0
+                        router.dragTarget = nil
+                    }
                 }
         )
     }
 }
 
 extension View {
-    /// Swipe left/right to switch tabs, on a tab's root page.
+    /// Swipe left/right to switch tabs, on a tab's root page. The content
+    /// follows the finger while swiping, the way upstream's pager does.
     func tabSwipe() -> some View { modifier(TabSwipeModifier()) }
 }

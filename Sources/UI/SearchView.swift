@@ -34,6 +34,7 @@ struct SearchView: View {
                     ErrorBanner(message: errorMessage) { Task { await search(reset: true) } }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .transition(.opacity)
                 }
 
                 Section {
@@ -44,8 +45,10 @@ struct SearchView: View {
                             .onSubmit { submit(keyword) }
                         if !keyword.isEmpty {
                             Button {
-                                keyword = ""
-                                suggestions = []
+                                withAnimation(OolongMotion.fadeIn) {
+                                    keyword = ""
+                                    suggestions = []
+                                }
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(OolongTheme.secondaryText)
@@ -73,7 +76,7 @@ struct SearchView: View {
                                 Spacer()
                                 Button {
                                     SearchHistory.shared.remove(word)
-                                    history = SearchHistory.shared.words
+                                    withAnimation(OolongMotion.dismiss) { history = SearchHistory.shared.words }
                                 } label: {
                                     Image(systemName: "xmark")
                                         .font(.caption2)
@@ -93,7 +96,7 @@ struct SearchView: View {
                             Spacer()
                             Button("清空") {
                                 SearchHistory.shared.clear()
-                                history = []
+                                withAnimation(OolongMotion.dismiss) { history = [] }
                             }
                             .font(.caption)
                             .buttonStyle(.borderless)
@@ -137,6 +140,8 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .animation(OolongMotion.fadeIn, value: suggestions.isEmpty)
+            .animation(OolongMotion.settle, value: submitted)
             .navigationTitle("搜索")
             .task { history = SearchHistory.shared.words }
             .toolbar {
@@ -148,12 +153,14 @@ struct SearchView: View {
                 if submitted != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("回到历史") {
-                            submitted = nil
-                            keyword = ""
-                            threads = []
-                            forums = []
-                            users = []
-                            errorMessage = nil
+                            withAnimation(OolongMotion.settle) {
+                                submitted = nil
+                                keyword = ""
+                                threads = []
+                                forums = []
+                                users = []
+                                errorMessage = nil
+                            }
                         }
                     }
                 }
@@ -334,9 +341,11 @@ struct SearchView: View {
     private func submit(_ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        keyword = trimmed
-        submitted = trimmed
-        suggestions = []
+        withAnimation(OolongMotion.settle) {
+            keyword = trimmed
+            submitted = trimmed
+            suggestions = []
+        }
         SearchHistory.shared.add(trimmed)
         history = SearchHistory.shared.words
         Task { await search(reset: true) }
@@ -347,9 +356,11 @@ struct SearchView: View {
         if reset {
             page = 0
             hasMore = false
-            threads = []
-            forums = []
-            users = []
+            withAnimation(OolongMotion.fadeOut) {
+                threads = []
+                forums = []
+                users = []
+            }
         }
         guard !isLoading else { return }
         isLoading = true
@@ -361,7 +372,7 @@ struct SearchView: View {
                 let next = page + 1
                 let result = try await SearchAPI.shared.threads(keyword: word, page: next)
                 let fresh = result.threads.filter { item in !threads.contains { $0.id == item.id } }
-                threads.append(contentsOf: fresh)
+                withAnimation(OolongMotion.settle) { threads.append(contentsOf: fresh) }
                 hasMore = result.hasMore && !fresh.isEmpty
                 page = next
             case .forum:

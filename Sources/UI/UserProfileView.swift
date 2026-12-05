@@ -33,7 +33,9 @@ struct UserProfileView: View {
                         AvatarView(url: user.portraitURL, name: user.displayName, size: 72, ring: true)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(user.displayName).font(.title3.weight(.semibold))
-                            if !user.name.isEmpty, user.name != user.displayName {
+                            // The username rides along in the name itself when 同时显示用户名和昵称
+                            // is on ("昵称（用户名）"), so the extra line would repeat it.
+                            if !user.name.isEmpty, !user.nameShow.isEmpty, user.name != user.nameShow, !SettingsStore.shared.showBothUsernameAndNickname {
                                 Text("@\(user.name)").font(.caption).foregroundStyle(OolongTheme.secondaryText)
                             }
                             HStack(spacing: 8) {
@@ -53,6 +55,7 @@ struct UserProfileView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .transition(OolongMotion.swap)
 
                 if !isSelf {
                     Section {
@@ -61,16 +64,20 @@ struct UserProfileView: View {
                             Task { await toggleFollow(user) }
                         } label: {
                             Label(isFollowing || profile.isFriend ? "取消关注" : "关注", systemImage: "person.badge.plus")
+                                .contentTransition(.opacity)
                         }
                         .buttonStyle(.bordered)
                         .tint(OolongTheme.accentText)
+                        .animation(OolongMotion.snap, value: isFollowing)
                         Button {
                             guard account.isSignedIn else { showLogin = true; return }
                             Task { await toggleBlock() }
                         } label: {
                             Label(isBlocked ? "解除屏蔽" : "屏蔽这个人", systemImage: isBlocked ? "hand.raised.slash" : "hand.raised")
+                                .contentTransition(.opacity)
                         }
                         .buttonStyle(.bordered)
+                        .animation(OolongMotion.snap, value: isBlocked)
                         .tint(isBlocked ? OolongTheme.accentText : OolongTheme.secondaryText)
                         .disabled(blocking)
                     }
@@ -105,6 +112,7 @@ struct UserProfileView: View {
                         }
                         .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
                     }
+                    .transition(.opacity)
                 }
             }
 
@@ -113,6 +121,7 @@ struct UserProfileView: View {
                     ErrorBanner(message: errorMessage) { Task { await reload() } }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .transition(.opacity)
                 }
             }
 
@@ -133,6 +142,7 @@ struct UserProfileView: View {
                         detail: nil
                     )
                     .listRowSeparator(.hidden)
+                    .transition(.opacity)
                 }
                 ForEach(posts) { item in
                     NavigationLink {
@@ -185,13 +195,15 @@ struct UserProfileView: View {
     private func reload() async {
         guard !isLoading else { return }
         page = 0
-        posts = []
+        withAnimation(OolongMotion.fadeOut) { posts = [] }
         isLoading = false
         do {
-            profile = try await ProtobufAPI.shared.userProfile(uid: uid)
+            let freshProfile = try await ProtobufAPI.shared.userProfile(uid: uid)
+            withAnimation(OolongMotion.settle) { profile = freshProfile }
             isFollowing = profile?.isFriend ?? false
             do {
-                likedForums = try await ProtobufAPI.shared.likedForums(uid: uid, page: 1)
+                let freshForums = try await ProtobufAPI.shared.likedForums(uid: uid, page: 1)
+                withAnimation(OolongMotion.settle) { likedForums = freshForums }
                 likedForumsError = false
             } catch {
                 // The list keeps its last good value; the section below offers a retry
@@ -214,7 +226,7 @@ struct UserProfileView: View {
             let next = page + 1
             let result = try await ProtobufAPI.shared.userPosts(uid: uid, page: next, threads: threads)
             let fresh = result.items.filter { item in !posts.contains { $0.id == item.id } }
-            posts.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { posts.append(contentsOf: fresh) }
             page = next
         } catch {
             errorMessage = error.localizedDescription

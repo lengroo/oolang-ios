@@ -20,6 +20,11 @@ struct ForumHomeView: View {
     @State private var signMessage: String?
     @State private var path: [String] = []
     @State private var confirmUnfollow: ForumSummary?
+    /// A Tieba link found on the clipboard, offered as a banner until opened or dismissed.
+    @State private var clipboardLink: DeepLink?
+    /// The thread a clipboard or deep link asked for, fetched by id before it can open.
+    @State private var clipboardThread: ThreadSummary?
+    @State private var clipboardError: String?
 
     /// Pinned forums first, in pin order, then the rest in server order.
     private var orderedFollowed: [ForumSummary] {
@@ -43,7 +48,40 @@ struct ForumHomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                searchRow
+                if settings.searchAtTop {
+                    searchRow
+                }
+                // A Tieba link on the clipboard: offer to open it, like upstream's
+                // clipboard detector. Dismissing it hides the banner for this link.
+                if let clipboardLink {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "link")
+                                    .foregroundStyle(OolongTheme.accentText)
+                                Text(clipboardBannerText(for: clipboardLink))
+                                    .font(.subheadline)
+                                    .lineLimit(2)
+                                Spacer()
+                                Button("打开") {
+                                    openClipboardLink(clipboardLink)
+                                }
+                                .buttonStyle(.borderless)
+                                Button("忽略") {
+                                    self.clipboardLink = nil
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            if let clipboardError {
+                                Text(clipboardError)
+                                    .font(.caption)
+                                    .foregroundStyle(OolongTheme.errorText)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
                 // Upstream puts the visited forums directly under the search
                 // box, before the followed list; the port had them at the
                 // bottom, past twenty followed forums, where they were never seen.
@@ -59,8 +97,17 @@ struct ForumHomeView: View {
             .background(OolongTheme.background)
             .tabSwipe()
             .navigationTitle("首页")
+            // The floating bar only shows on a tab page: report how deep
+            // this tab's stack is, so RootView can slide the bar away.
+            .onChange(of: path) { _ in router.tabDepths[0] = path.count }
+            .onAppear { router.tabDepths[0] = path.count }
             .navigationDestination(for: String.self) { name in
                 ForumThreadListView(forumName: name)
+            }
+            .navigationDestination(isPresented: Binding(get: { clipboardThread != nil }, set: { if !$0 { clipboardThread = nil } })) {
+                if let thread = clipboardThread {
+                    ThreadDetailView(thread: thread, forumName: thread.forumName)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -123,6 +170,17 @@ struct ForumHomeView: View {
                 router.forumToOpen = nil
                 open(name)
             }
+            .onChange(of: router.threadToOpen) { tid in
+                guard let tid else { return }
+                router.threadToOpen = nil
+                Task { await openThreadById(tid) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                checkClipboard()
+            }
+            .task {
+                checkClipboard()
+            }
             .onChange(of: router.reselectCount) { _ in
                 if router.reselectedTab == 0 {
                     Task { await loadFollowed(force: true) }
@@ -141,6 +199,7 @@ struct ForumHomeView: View {
                 if value.isEmpty { refreshRecents() }
             }
         }
+        .appFontSize()
     }
 
     // MARK: - Rows
@@ -371,6 +430,66 @@ struct ForumHomeView: View {
 
     // MARK: - Work
 
+    /// The clipboard banner's text for the link found.
+    private func clipboardBannerText(for link: DeepLink) -> String {
+        switch link {
+        case .forum(let name):
+            return "剪贴板里有「\(name)」吧的链接，要打开吗？"
+        case .thread:
+            return "剪贴板里有个帖子链接，要打开吗？"
+        case .user:
+            return "剪贴板里有个用户链接，要打开吗？"
+        }
+    }
+
+    /// Opens the clipboard link: a forum pushes its list, a user goes to the Me tab,
+    /// a thread is fetched by id first (the list only knows its tid).
+    private func openClipboardLink(_ link: DeepLink) {
+        clipboardLink = nil
+        clipboardError = nil
+        switch link {
+        case .forum(let name):
+            open(name)
+        case .user:
+            router.open(link)
+        case .thread(let tid, _):
+            Task { await openThreadById(tid) }
+        }
+    }
+
+    /// Fetches a thread by id so it can open. The request carries forumId 0 — the server
+    /// resolves the forum from the thread — and the response carries the real forum.
+    /// A failure puts the banner back with the error, so the link can be retried or ignored.
+    private func openThreadById(_ tid: Int64) async {
+        do {
+            let result = try await OolongAPI.shared.threadPage(threadId: tid, forumId: 0, page: 1)
+            guard let thread = result.thread, thread.id != 0 else {
+                clipboardLink = .thread(tid: tid, postId: nil)
+                clipboardError = "打不开这个帖子"
+                return
+            }
+            clipboardThread = thread
+        } catch {
+            clipboardLink = .thread(tid: tid, postId: nil)
+            clipboardError = "打不开这个帖子"
+        }
+    }
+
+    /// Reads the clipboard for a Tieba link, once per distinct text: the same link is
+    /// never offered twice. Reading the clipboard shows iOS's paste prompt the first time.
+    private func checkClipboard() {
+        guard settings.clipboardLinks else { return }
+        guard let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty,
+              text != settings.lastClipboardLink else { return }
+        settings.lastClipboardLink = text
+        let pattern = #"https?://[^\s]*tieba\.baidu\.com[^\s]*|tieba://[^\s]*|oolong://[^\s]*"#
+        guard let range = text.range(of: pattern, options: .regularExpression),
+              let url = URL(string: String(text[range])),
+              let link = DeepLink.parse(url) else { return }
+        clipboardLink = link
+    }
+
     /// Re-reads 最近逛过 and fills in any missing avatar from the followed
     /// list: visits recorded before build 11 carry no avatar, and the followed
     /// list (JSON API) is the reliable source for them.
@@ -489,17 +608,19 @@ struct FollowedForumGridCell: View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
                 AvatarView(url: forum.avatarURL, name: forum.name, size: 40, ring: true, roundedRect: true)
-                HStack(spacing: 4) {
-                    if pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(OolongTheme.secondaryText)
-                    }
-                    Text(forum.name)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                if pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(OolongTheme.secondaryText)
                 }
-                Spacer()
+                // The name takes all the space left by the avatar and the
+                // level badge, so it shows as much of the name as fits
+                // (truncating with an ellipsis) instead of being squeezed
+                // to a single character by the Spacer + fixed badge.
+                Text(forum.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if forum.isSigned {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
@@ -507,7 +628,8 @@ struct FollowedForumGridCell: View {
                 } else if forum.level > 0 {
                     Text("Lv.\(forum.level)")
                         .font(.system(size: 11, weight: .bold))
-                        .frame(width: 54, height: 20)
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
                         .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
             }

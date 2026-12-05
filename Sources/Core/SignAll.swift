@@ -58,7 +58,8 @@ enum SignAll {
         // 4. One-click sign-in covers the eligible ones, 50 per request. The step number is
         // a gate, not a budget: upstream signs every forum at or above the level this way
         // once the server allows one-click sign-in at all (a step number of 0 means none).
-        let useMSign = stepNumber > 0
+        // 优先使用官方一键签到 off skips the batch entirely: every forum is signed one by one.
+        let useMSign = stepNumber > 0 && SettingsStore.shared.oksignUseOfficialOksign
         var eligible: [Int64] = []
         if useMSign {
             for forum in pending where forum.level >= lowestLevel {
@@ -81,8 +82,12 @@ enum SignAll {
 
         // 5. Whatever one-click signing did not sign, goes one forum at a time — including
         // forums the batch call attempted but did not sign, so a refused batch still gets signed.
+        // Slow mode paces the forums 3.5–8s apart; fast mode waits 2s between them.
         let remaining = pending.filter { !signedViaMSign.contains($0.id) }
         for (offset, forum) in remaining.enumerated() {
+            if offset > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(SettingsStore.shared.signDelaySeconds * 1_000_000_000))
+            }
             progress?("签到中 \(signedViaMSign.count + offset + 1)/\(pending.count)")
             do {
                 let result = try await FormAPI.shared.signForum(forumId: forum.id, forumName: forum.name)
@@ -91,6 +96,11 @@ enum SignAll {
                 report.failed += 1
             }
         }
+
+        // The last run, for 一键签到 → 上次签到.
+        SettingsStore.shared.lastSignDate = Date().timeIntervalSince1970
+        SettingsStore.shared.lastSignSigned = report.signed
+        SettingsStore.shared.lastSignTotal = pending.count
 
         DiagnosticsStore.shared.record(.signin, message: report.summary)
         return report

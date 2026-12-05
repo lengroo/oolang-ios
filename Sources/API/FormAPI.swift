@@ -334,6 +334,22 @@ final class FormAPI {
         _ = try await client.postForm(.form, path: "c/c/user/unfollow", params: business, includeTbs: tbs == nil)
     }
 
+    // MARK: - 关注/粉丝列表 c/u/follow/followList, c/u/fans/page
+
+    /// One page (from 1) of the users [uid] follows.
+    func follows(uid: Int64, page: Int) async throws -> FollowListPage {
+        let data = try await client.postForm(.form, path: "c/u/follow/followList", params: [("uid", String(uid)), ("pn", String(page))])
+        try TiebaErrorReader.checkJson(data)
+        return FollowListPage(json: data, fans: false)
+    }
+
+    /// One page (from 1) of the users who follow [uid].
+    func fans(uid: Int64, page: Int) async throws -> FollowListPage {
+        let data = try await client.postForm(.form, path: "c/u/fans/page", params: [("uid", String(uid)), ("pn", String(page))])
+        try TiebaErrorReader.checkJson(data)
+        return FollowListPage(json: data, fans: true)
+    }
+
     // MARK: - 黑名单 c/u/user/getUserBlackInfo, c/c/user/setUserBlack
 
     func blackInfo(targetUid: Int64) async throws -> BlackInfo {

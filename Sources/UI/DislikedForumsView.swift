@@ -17,6 +17,7 @@ struct DislikedForumsView: View {
                     ErrorBanner(message: errorMessage) { Task { await reload() } }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .transition(.opacity)
                 }
             }
             if forums.isEmpty && isLoading {
@@ -28,6 +29,7 @@ struct DislikedForumsView: View {
                     detail: "在发现页长按帖子选「屏蔽这个吧」，就会出现在这里"
                 )
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
             ForEach(forums) { forum in
                 HStack(spacing: 12) {
@@ -65,7 +67,7 @@ struct DislikedForumsView: View {
 
     private func reload() async {
         page = 0
-        forums = []
+        withAnimation(OolongMotion.fadeOut) { forums = [] }
         hasMore = false
         await loadMore()
     }
@@ -79,7 +81,7 @@ struct DislikedForumsView: View {
             let next = page + 1
             let result = try await FormAPI.shared.dislikedForums(page: next)
             let fresh = result.forums.filter { forum in !forums.contains { $0.id == forum.id } }
-            forums.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { forums.append(contentsOf: fresh) }
             hasMore = result.hasMore && !fresh.isEmpty
             page = next
         } catch {
@@ -92,7 +94,7 @@ struct DislikedForumsView: View {
         defer { cancelling = nil }
         do {
             try await FormAPI.shared.cancelDislike(forumId: forum.id)
-            forums.removeAll { $0.id == forum.id }
+            withAnimation(OolongMotion.dismiss) { forums.removeAll { $0.id == forum.id } }
         } catch {
             errorMessage = error.localizedDescription
         }

@@ -42,7 +42,7 @@ enum ImageUploader {
                 width: width,
                 height: height,
                 saveOrigin: original,
-                watermark: 0,
+                watermark: SettingsStore.shared.picWatermarkType,
                 forumName: forumName,
                 bytes: chunk
             )

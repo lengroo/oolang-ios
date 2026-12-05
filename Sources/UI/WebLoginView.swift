@@ -37,7 +37,7 @@ struct WebLoginView: View {
                         handed = true
                         logIn(cookies)
                     },
-                    onLoading: { loading in pageLoading = loading }
+                    onLoading: { loading in withAnimation(OolongMotion.fadeIn) { pageLoading = loading } }
                 )
                 .ignoresSafeArea(edges: .bottom)
 
@@ -46,11 +46,14 @@ struct WebLoginView: View {
                         .controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(OolongTheme.background)
+                        .transition(.opacity)
                 }
 
                 if phase != .web {
                     Color.black.opacity(0.35).ignoresSafeArea()
+                        .transition(.opacity)
                     card
+                        .transition(OolongMotion.swap)
                 }
             }
             .overlay(alignment: .top) {
@@ -93,8 +96,10 @@ struct WebLoginView: View {
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                 Button("返回登录页") {
-                    handed = false
-                    phase = .web
+                    withAnimation(OolongMotion.dismiss) {
+                        handed = false
+                        phase = .web
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(OolongTheme.accentDeep)
@@ -110,14 +115,15 @@ struct WebLoginView: View {
         .padding(24)
         .frame(maxWidth: 280)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .animation(OolongMotion.settle, value: phase)
     }
 
     private func logIn(_ cookies: LoginCookies) {
-        phase = .loggingIn
+        withAnimation(OolongMotion.present) { phase = .loggingIn }
         Task {
             do {
                 let session = try await account.completeLogin(cookies: cookies)
-                phase = .succeeded(name: session.displayName, avatar: session.portraitURL)
+                withAnimation(OolongMotion.present) { phase = .succeeded(name: session.displayName, avatar: session.portraitURL) }
                 // Four seconds to read the success card, and no auto-dismiss at
                 // all while VoiceOver is running: the card's 完成 button is the
                 // way out then, so the note can always be re-read.
@@ -126,7 +132,7 @@ struct WebLoginView: View {
                     dismiss()
                 }
             } catch {
-                phase = .failed(error.localizedDescription)
+                withAnimation(OolongMotion.present) { phase = .failed(error.localizedDescription) }
             }
         }
     }

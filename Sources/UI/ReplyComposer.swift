@@ -10,6 +10,7 @@ struct ReplyComposer: View {
 
     @EnvironmentObject private var account: AccountModel
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var settings = SettingsStore.shared
 
     @State private var content = ""
     @State private var isSending = false
@@ -38,6 +39,26 @@ struct ReplyComposer: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
+                // Upstream's risk notice; dismissing it turns the setting off for good.
+                if settings.postOrReplyWarning {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(OolongTheme.warningText)
+                        Text("在本应用回帖，账号可能受到限制")
+                            .font(.footnote)
+                        Spacer()
+                        Button("不再提示") {
+                            withAnimation(OolongMotion.dismiss) { settings.postOrReplyWarning = false }
+                        }
+                        .font(.footnote)
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(10)
+                    .background(OolongTheme.warningText.opacity(0.12), in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                    .padding(.horizontal)
+                    .transition(.opacity)
+                }
+
                 if let replyTo, let author = replyTo.author {
                     Text("回复 \(author.displayName) 的 \(replyTo.floorLabel)")
                         .font(.caption)
@@ -66,10 +87,12 @@ struct ReplyComposer: View {
                     EmoticonPicker { token in
                         content += token
                     }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 if let errorMessage {
                     Text(errorMessage).font(.footnote).foregroundStyle(OolongTheme.errorText).padding(.horizontal)
+                        .transition(.opacity)
                 }
 
                 if !picked.isEmpty && !uploading {
@@ -79,11 +102,14 @@ struct ReplyComposer: View {
                         Label("上传 \(picked.count) 张图片", systemImage: "arrow.up.circle")
                     }
                     .padding(.horizontal)
+                    .transition(.opacity)
                 }
 
                 Spacer()
             }
             .padding(.top, 8)
+            .animation(OolongMotion.fadeIn, value: errorMessage)
+            .animation(OolongMotion.fadeIn, value: picked.isEmpty)
             .navigationTitle("回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -99,9 +125,9 @@ struct ReplyComposer: View {
                         }
                         .accessibilityLabel("选择图片")
                         Button {
-                            showEmoticons.toggle()
+                            withAnimation(OolongMotion.settle) { showEmoticons.toggle() }
                         } label: {
-                            Image(systemName: showEmoticons ? "face.smiling.fill" : "face.smiling")
+                            ToggleIcon(checked: showEmoticons, on: "face.smiling.fill", off: "face.smiling")
                         }
                         .accessibilityLabel("表情")
                         if uploading {
@@ -113,10 +139,15 @@ struct ReplyComposer: View {
                     Button {
                         Task { await send() }
                     } label: {
-                        if isSending { ProgressView() } else { Text("发送").bold() }
+                        if isSending {
+                            ProgressView().transition(.opacity)
+                        } else {
+                            Text("发送").bold().transition(.opacity)
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(OolongTheme.accentDeep)
+                    .animation(OolongMotion.fadeIn, value: isSending)
                     .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                 }
             }

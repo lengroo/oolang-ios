@@ -17,6 +17,7 @@ struct BlackListView: View {
                     ErrorBanner(message: errorMessage) { Task { await reload() } }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .transition(.opacity)
                 }
             }
             if users.isEmpty && isLoading {
@@ -28,6 +29,7 @@ struct BlackListView: View {
                     detail: "在别人的主页点「屏蔽这个人」，就会出现在这里"
                 )
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
             ForEach(users) { user in
                 HStack(spacing: 12) {
@@ -57,7 +59,7 @@ struct BlackListView: View {
 
     private func reload() async {
         page = 0
-        users = []
+        withAnimation(OolongMotion.fadeOut) { users = [] }
         hasMore = false
         await loadMore()
     }
@@ -71,7 +73,7 @@ struct BlackListView: View {
             let next = page + 1
             let result = try await FormAPI.shared.blackList(page: next)
             let fresh = result.users.filter { user in !users.contains { $0.id == user.id } }
-            users.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { users.append(contentsOf: fresh) }
             hasMore = result.hasMore && !fresh.isEmpty
             page = next
         } catch {
@@ -84,7 +86,7 @@ struct BlackListView: View {
         defer { unblocking = nil }
         do {
             try await FormAPI.shared.setBlack(targetUid: user.id, follow: false, interact: false, chat: false)
-            users.removeAll { $0.id == user.id }
+            withAnimation(OolongMotion.dismiss) { users.removeAll { $0.id == user.id } }
         } catch {
             errorMessage = error.localizedDescription
         }

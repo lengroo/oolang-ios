@@ -21,7 +21,7 @@ struct EmoticonPicker: View {
                     } label: {
                         cell(number)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressButtonStyle(scale: 0.9))
                 }
             }
             .padding(OolongTheme.padding)
@@ -38,12 +38,15 @@ struct EmoticonPicker: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 30, height: 30)
+                    .transition(.opacity)
             } else {
                 Text("\(number)")
                     .font(.system(size: 11))
                     .foregroundStyle(OolongTheme.secondaryText)
+                    .transition(.opacity)
             }
         }
+        .animation(OolongMotion.fadeIn, value: store.image(id) != nil)
         .frame(width: 48, height: 48)
         .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }

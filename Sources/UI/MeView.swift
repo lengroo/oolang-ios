@@ -8,13 +8,17 @@ struct MeView: View {
     @EnvironmentObject private var account: AccountModel
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
     @State private var showLogin = false
     @State private var showThemePicker = false
     @State private var showProfile = false
+    @State private var showFollows = false
+    @State private var followsFans = false
     @State private var showSignOutConfirm = false
     @State private var statsUser: TiebaUser?
     @State private var storedCount: Int?
     @State private var storedFullPage = false
+    @State private var path = NavigationPath()
 
     /// The counts for the stats row: the profile call's user when it arrived
     /// (its counts were asked for, so they are authoritative even at zero);
@@ -42,7 +46,7 @@ struct MeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if account.isSignedIn {
@@ -119,11 +123,19 @@ struct MeView: View {
             .navigationDestination(isPresented: $showProfile) {
                 UserProfileView(uid: account.session?.uidValue ?? 0)
             }
+            .navigationDestination(isPresented: $showFollows) {
+                UserFollowsView(uid: account.session?.uidValue ?? 0, initialFans: followsFans)
+            }
             .task {
                 await account.refreshUser()
                 await loadStats()
             }
+            // The floating bar only shows on a tab page: report how deep
+            // this tab's stack is, so RootView can slide the bar away.
+            .onChange(of: path) { _ in router.tabDepths[3] = path.count }
+            .onAppear { router.tabDepths[3] = path.count }
         }
+        .appFontSize()
     }
 
     // MARK: - Header
@@ -167,20 +179,27 @@ struct MeView: View {
 
     // MARK: - Stats
 
-    /// 关注 / 粉丝 / 回帖: 28pt numbers over 12pt labels, 32pt apart. All three
-    /// open the profile page, which is where the account's own posts live; there
-    /// are no separate follow/fan list pages to open yet.
+    /// 关注 / 粉丝 / 回帖: 28pt numbers over 12pt labels, 32pt apart. Each
+    /// opens its own page: 关注 and 粉丝 open the follow/fan lists,
+    /// 回帖 opens the profile page, where the account's own posts live.
     private var statsRow: some View {
-        Button {
-            showProfile = true
-        } label: {
-            HStack(spacing: 32) {
+        HStack(spacing: 32) {
+            Button { openFollows(fans: false) } label: {
                 statItem(value: stats?.concernNum, label: "关注")
+            }
+            Button { openFollows(fans: true) } label: {
                 statItem(value: stats?.fansNum, label: "粉丝")
+            }
+            Button { showProfile = true } label: {
                 statItem(value: stats?.postNum, label: "回帖")
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func openFollows(fans: Bool) {
+        followsFans = fans
+        showFollows = true
     }
 
     private func statItem(value: Int?, label: String) -> some View {

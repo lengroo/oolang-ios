@@ -26,7 +26,18 @@ struct TiebaUser: Identifiable, Hashable {
         intro == "签名是一种态度，我想我可以更酷" ? "" : intro
     }
 
-    var displayName: String { nameShow.isEmpty ? name : nameShow }
+    /// The name as shown: the nickname, or the username when there is no nickname.
+    /// With 同时显示用户名和昵称 on, both when they differ: "昵称（用户名）", upstream's
+    /// StringUtil.userNameAndNickName — the username part in the secondary colour
+    /// upstream uses cannot be expressed in a plain string, so it rides along here.
+    var displayName: String {
+        let shown = nameShow.isEmpty ? name : nameShow
+        if SettingsStore.shared.showBothUsernameAndNickname,
+           !nameShow.isEmpty, !name.isEmpty, nameShow != name {
+            return "\(nameShow)（\(name)）"
+        }
+        return shown
+    }
 
     static func portraitURL(_ portrait: String) -> URL? {
         if portrait.isEmpty { return nil }
@@ -137,6 +148,9 @@ struct ThreadSummary: Identifiable, Hashable {
     /// Whether this account already liked the thread, from ThreadInfo.agree 126
     /// (Agree.hasAgree 2); false when the server did not say.
     var hasAgree: Bool = false
+    /// Whether the thread is an official activity post: ThreadInfo.thread_type 26
+    /// == 41, upstream's ActivityThreadType. The 屏蔽 page filters these.
+    var isActivity: Bool = false
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
     /// The thread's preview text: the abstracts' text and pictures, in order.

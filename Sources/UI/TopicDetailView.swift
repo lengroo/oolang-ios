@@ -32,6 +32,7 @@ struct TopicDetailView: View {
                                 .font(.caption)
                                 .foregroundStyle(OolongTheme.secondaryText)
                                 .lineLimit(3)
+                                .transition(.opacity)
                         }
                         if shown.discussCount > 0 {
                             StatLabel(systemName: "bubble.left.and.bubble.right", text: "\(shown.discussCount.abbreviated) 讨论")
@@ -46,6 +47,7 @@ struct TopicDetailView: View {
                     ErrorBanner(message: errorMessage) { Task { await reload() } }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .transition(.opacity)
                 }
             }
 
@@ -81,6 +83,7 @@ struct TopicDetailView: View {
                         detail: nil
                     )
                     .listRowSeparator(.hidden)
+                    .transition(.opacity)
                 }
                 ForEach(threads) { thread in
                     NavigationLink {
@@ -124,8 +127,10 @@ struct TopicDetailView: View {
         guard !isLoading else { return }
         page = 0
         hasMore = true
-        threads = []
-        forums = []
+        withAnimation(OolongMotion.fadeOut) {
+            threads = []
+            forums = []
+        }
         await loadMore()
     }
 
@@ -142,9 +147,9 @@ struct TopicDetailView: View {
                 page: next,
                 lastThreadId: threads.last?.id ?? 0
             )
-            if let fresh = result.topic { detail = fresh }
+            if let fresh = result.topic { withAnimation(OolongMotion.fadeIn) { detail = fresh } }
             let newThreads = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
-            threads.append(contentsOf: newThreads)
+            withAnimation(OolongMotion.settle) { threads.append(contentsOf: newThreads) }
             for forum in result.forums where !forums.contains(where: { $0.id == forum.id }) {
                 forums.append(forum)
             }

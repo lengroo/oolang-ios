@@ -134,6 +134,57 @@ struct FollowedForumsResult {
     }
 }
 
+/// c/u/follow/followList, c/u/fans/page — one user in a follow/fan list.
+struct ListedUser {
+    /// The user's uid, sent as a string in the response.
+    let id: Int64
+    let name: String
+    /// The display name when set, otherwise the login name.
+    let nameShow: String
+    let portrait: String
+    let intro: String
+    /// "1" in has_concerned when the viewer follows this user.
+    let followed: Bool
+
+    var displayName: String { nameShow.isEmpty ? name : nameShow }
+    var portraitURL: URL? { TiebaUser.portraitURL(portrait) }
+
+    init(dict: [String: Any]) {
+        id = JSONBody.int64(dict["id"])
+        name = JSONBody.string(dict["name"])
+        nameShow = JSONBody.string(dict["name_show"])
+        portrait = JSONBody.string(dict["portrait"])
+        intro = JSONBody.string(dict["intro"])
+        followed = JSONBody.string(dict["has_concerned"]) == "1"
+    }
+}
+
+/// One page of a follow list （关注） or a fan list （粉丝）. The two endpoints
+/// spell the same page differently: followList answers has_more + follow_list,
+/// fans/page answers page.has_more + user_list.
+struct FollowListPage {
+    let users: [ListedUser]
+    let hasMore: Bool
+
+    init(json data: Data, fans: Bool) {
+        let object = JSONBody.object(data)
+        if fans {
+            let page = object["page"] as? [String: Any] ?? [:]
+            hasMore = JSONBody.string(page["has_more"]) == "1"
+            users = JSONBody.array(object["user_list"]).compactMap { item in
+                let user = ListedUser(dict: item)
+                return user.id == 0 ? nil : user
+            }
+        } else {
+            hasMore = JSONBody.string(object["has_more"]) == "1"
+            users = JSONBody.array(object["follow_list"]).compactMap { item in
+                let user = ListedUser(dict: item)
+                return user.id == 0 ? nil : user
+            }
+        }
+    }
+}
+
 /// c/c/agree/opAgree
 struct AgreeResult {
     let agreeCount: Int

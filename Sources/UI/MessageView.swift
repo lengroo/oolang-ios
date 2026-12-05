@@ -19,11 +19,13 @@ struct MessageView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var selectedThread: ThreadSummary?
+    @State private var path = NavigationPath()
 
     // Observes the theme: the accent tokens read SettingsStore, and this tab
     // is the one that did not observe it, so it kept the old accent after a
     // theme switch until something else re-rendered it.
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
 
     init(mode: Mode = .replyMe) {
         self.mode = mode
@@ -49,7 +51,7 @@ struct MessageView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     HStack {
@@ -137,6 +139,10 @@ struct MessageView: View {
             .tabSwipe()
             .onAppear { selected = mode }
             .task { await reload() }
+            // The floating bar only shows on a tab page: report how deep
+            // this tab's stack is, so RootView can slide the bar away.
+            .onChange(of: path) { _ in router.tabDepths[2] = path.count }
+            .onAppear { router.tabDepths[2] = path.count }
             .onChange(of: selected) { _ in Task { await reload() } }
             .refreshable { await reload() }
             .navigationDestination(isPresented: Binding(get: { selectedThread != nil }, set: { if !$0 { selectedThread = nil } })) {
@@ -145,6 +151,7 @@ struct MessageView: View {
                 }
             }
         }
+        .appFontSize()
     }
 
     // MARK: - Rows

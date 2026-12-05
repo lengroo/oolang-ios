@@ -283,6 +283,7 @@ enum PbDecode {
         var poll: Poll?
         var firstPostId: Int64 = 0
         var hasAgree = false
+        var isActivity = false
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = reader.readInt64()
@@ -295,6 +296,7 @@ enum PbDecode {
             case (20, .varint): commentNum = Int(reader.readInt32())
             case (21, .lengthDelimited): abstracts.append(abstract(reader.readBytes()))
             case (22, .lengthDelimited): media.append(self.media(reader.readBytes()))
+            case (26, .varint): isActivity = reader.readInt32() == 41
             case (27, .varint): forumId = reader.readInt64()
             case (28, .lengthDelimited): forumName = reader.readString()
             case (40, .varint): firstPostId = reader.readInt64()
@@ -312,7 +314,7 @@ enum PbDecode {
             commentNum: commentNum, createTime: createTime, isTop: isTop, isGood: isGood,
             author: author ?? users[authorId], abstracts: abstracts,
             forumId: forumId, forumName: forumName, video: video, media: media, poll: poll,
-            firstPostId: firstPostId, hasAgree: hasAgree
+            firstPostId: firstPostId, hasAgree: hasAgree, isActivity: isActivity
         )
     }
 

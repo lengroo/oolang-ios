@@ -38,6 +38,7 @@ struct LikedView: View {
                     ErrorBanner(message: errorMessage) { Task { await reload() } }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
+                        .transition(.opacity)
                 }
             }
 
@@ -51,6 +52,7 @@ struct LikedView: View {
                         detail: "给帖子点赞之后，它会出现在这里"
                     )
                     .listRowSeparator(.hidden)
+                    .transition(.opacity)
                 }
                 ForEach(threads) { thread in
                     NavigationLink {
@@ -80,6 +82,7 @@ struct LikedView: View {
                         detail: "给回复点赞之后，它会出现在这里"
                     )
                     .listRowSeparator(.hidden)
+                    .transition(.opacity)
                 }
                 ForEach(replies) { reply in
                     NavigationLink {
@@ -140,8 +143,10 @@ struct LikedView: View {
 
     private func reload() async {
         page = 0
-        threads = []
-        replies = []
+        withAnimation(OolongMotion.fadeOut) {
+            threads = []
+            replies = []
+        }
         hasMore = true
         errorMessage = nil
         await loadMore()
@@ -155,13 +160,17 @@ struct LikedView: View {
             let next = page + 1
             let result = try await FormAPI.shared.likes(replies: mode == .replies, page: next)
             if mode == .threads {
-                threads.append(contentsOf: result.threads.filter { thread in
-                    !threads.contains { $0.id == thread.id }
-                })
+                withAnimation(OolongMotion.settle) {
+                    threads.append(contentsOf: result.threads.filter { thread in
+                        !threads.contains { $0.id == thread.id }
+                    })
+                }
             } else {
-                replies.append(contentsOf: result.replies.filter { reply in
-                    !replies.contains { $0.id == reply.id }
-                })
+                withAnimation(OolongMotion.settle) {
+                    replies.append(contentsOf: result.replies.filter { reply in
+                        !replies.contains { $0.id == reply.id }
+                    })
+                }
             }
             page = next
             hasMore = result.hasMore

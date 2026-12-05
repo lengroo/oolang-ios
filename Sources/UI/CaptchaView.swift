@@ -19,7 +19,7 @@ struct CaptchaView: View {
         NavigationStack {
             ZStack {
                 if let url = URL(string: challenge.picUrl) {
-                    CaptchaWebView(url: url, onPassed: onPassed, onLoading: { loading in pageLoading = loading })
+                    CaptchaWebView(url: url, onPassed: onPassed, onLoading: { loading in withAnimation(OolongMotion.fadeIn) { pageLoading = loading } })
                         .ignoresSafeArea(edges: .bottom)
                 } else {
                     Text("验证码地址打不开")
@@ -31,6 +31,7 @@ struct CaptchaView: View {
                         .controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(OolongTheme.background)
+                        .transition(.opacity)
                 }
             }
         }

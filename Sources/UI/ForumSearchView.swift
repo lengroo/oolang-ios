@@ -21,6 +21,7 @@ struct ForumSearchView: View {
                 ErrorBanner(message: errorMessage) { Task { await search(reset: true) } }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
+                    .transition(.opacity)
             }
 
             if !threads.isEmpty {
@@ -46,6 +47,7 @@ struct ForumSearchView: View {
                     detail: "换个词试试"
                 )
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
 
             ForEach(threads) { item in
@@ -84,6 +86,7 @@ struct ForumSearchView: View {
             }
         }
         .listStyle(.plain)
+        .animation(OolongMotion.fadeIn, value: threads.isEmpty)
         .navigationTitle("在「\(forumName)」里搜")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜这个吧里的帖子")
@@ -121,7 +124,7 @@ struct ForumSearchView: View {
         guard !word.isEmpty else { return }
         if reset {
             page = 0
-            threads = []
+            withAnimation(OolongMotion.fadeOut) { threads = [] }
             hasMore = false
         }
         guard !isLoading else { return }
@@ -139,7 +142,7 @@ struct ForumSearchView: View {
                 onlyThreads: onlyThreads
             )
             let fresh = result.threads.filter { item in !threads.contains { $0.id == item.id } }
-            threads.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { threads.append(contentsOf: fresh) }
             hasMore = result.hasMore && !fresh.isEmpty
             page = next
             searched = true

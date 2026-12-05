@@ -57,9 +57,18 @@ struct ThreadDetailView: View {
     /// toggles it locally and tells the server; the next reload re-reads it.
     @State private var threadLikedOverride: Bool?
 
-    init(thread: ThreadSummary, forumName: String) {
+    /// The floor whose replies open on their own page, when 楼中楼样式 is 经典.
+    @State private var subPostsFloor: PostModel?
+
+    /// seeLz opens the thread showing only the original poster; initialSortType overrides
+    /// the default sort (0 正序 / 1 倒序 / 2 热门） — both from the 收藏页的打开设置.
+    private let initialSortType: Int?
+
+    init(thread: ThreadSummary, forumName: String, seeLz: Bool = false, initialSortType: Int? = nil) {
         self.thread = thread
         self.forumName = forumName
+        self.initialSortType = initialSortType
+        _onlyAuthor = State(initialValue: seeLz)
     }
 
     private var current: ThreadSummary { threadInfo ?? thread }
@@ -83,6 +92,7 @@ struct ThreadDetailView: View {
                 replyCapsule
             }
         }
+        .animation(OolongMotion.settle, value: settings.hideReply)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -96,19 +106,24 @@ struct ThreadDetailView: View {
                             .lineLimit(1)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressButtonStyle(scale: 0.95))
             }
 
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await threadAgree() }
                 } label: {
-                    Label(
-                        shownThreadAgreeNum > 0 ? shownThreadAgreeNum.abbreviated : "",
-                        systemImage: isThreadLiked ? "heart.fill" : "heart"
-                    )
+                    HStack(spacing: 4) {
+                        ToggleIcon(checked: isThreadLiked, on: "heart.fill", off: "heart")
+                        if shownThreadAgreeNum > 0 {
+                            Text(shownThreadAgreeNum.abbreviated)
+                                .contentTransition(.opacity)
+                        }
+                    }
                     .foregroundStyle(isThreadLiked ? OolongTheme.accentText : Color.primary)
+                    .animation(OolongMotion.settle, value: shownThreadAgreeNum)
                 }
+                .buttonStyle(PressButtonStyle(scale: 0.9))
                 .accessibilityLabel("给主题点赞")
                 .accessibilityValue(isThreadLiked ? "已点赞" : "未点赞")
             }
@@ -182,7 +197,7 @@ struct ThreadDetailView: View {
         .refreshable { await reload() }
         .task {
             if !sortApplied {
-                sortType = settings.defaultSortType
+                sortType = initialSortType ?? settings.defaultSortType
                 sortApplied = true
             }
             await reload()
@@ -242,6 +257,12 @@ struct ThreadDetailView: View {
             }
             Button("取消", role: .cancel) { confirmDelete = nil }
         }
+        // 经典样式: the replies under a floor open on their own page.
+        .navigationDestination(isPresented: Binding(get: { subPostsFloor != nil }, set: { if !$0 { subPostsFloor = nil } })) {
+            if let floor = subPostsFloor {
+                SubPostsView(threadId: current.id, forumId: forumId, post: floor)
+            }
+        }
     }
 
     private var scrollContent: some View {
@@ -279,6 +300,7 @@ struct ThreadDetailView: View {
                     if let errorMessage {
                         ErrorBanner(message: errorMessage) { Task { await reload() } }
                             .padding(.vertical, 8)
+                            .transition(.opacity)
                     }
                     if let toast {
                         Text(toast)
@@ -289,6 +311,7 @@ struct ThreadDetailView: View {
                             .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                             .padding(.horizontal, OolongTheme.padding)
                             .padding(.vertical, 6)
+                            .transition(OolongMotion.swap)
                     }
 
                     if !posts.isEmpty {
@@ -299,6 +322,7 @@ struct ThreadDetailView: View {
                         // The first load is a full-page spinner, not an inline row.
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 400)
+                            .transition(.opacity)
                     }
 
                     floorList
@@ -309,12 +333,15 @@ struct ThreadDetailView: View {
                             detail: "下拉可以刷新"
                         )
                         .listRowSeparator(.hidden)
+                        .transition(.opacity)
                     }
 
                     if !posts.isEmpty {
                         listFooter
                     }
         }
+        .animation(OolongMotion.fadeIn, value: errorMessage)
+        .animation(OolongMotion.fadeIn, value: isLoading)
         .safeAreaInset(edge: .bottom) {
             // The reply capsule floats above the tab bar; the list needs room
             // to scroll its last floor above it (the tab bar's own 84 pt inset
@@ -332,7 +359,14 @@ struct ThreadDetailView: View {
                             expandedSubPosts: expanded[post.id],
                             isLoadingFloor: loadingFloor == post.id,
                             canDelete: post.author?.id == account.session?.uidValue || isOwnThread,
-                            onExpand: { Task { await expandFloor(post) } },
+                            onExpand: {
+                                // 经典样式 opens the replies on their own page; 时间线 expands them inline.
+                                if settings.subPostStyle == "classic" {
+                                    subPostsFloor = post
+                                } else {
+                                    Task { await expandFloor(post) }
+                                }
+                            },
                             onReply: {
                                 guard account.isSignedIn else { sheet = .login; return }
                                 sheet = .composer(replyTo: post)
@@ -365,12 +399,16 @@ struct ThreadDetailView: View {
         Group {
             if isLoading {
                 LoadMoreFooter(isLoading: true)
+                    .transition(.opacity)
             } else if let errorMessage {
                 LoadMoreFooter(errorMessage: errorMessage, retry: { Task { await loadMore() } })
+                    .transition(.opacity)
             } else if !hasMore {
                 LoadMoreFooter()
+                    .transition(.opacity)
             }
         }
+        .animation(OolongMotion.fadeIn, value: isLoading)
     }
 
     /// The title and author, with no forum chip and no stats row: the forum lives
@@ -446,36 +484,47 @@ struct ThreadDetailView: View {
     /// 点赞 / 收藏 / 分享, as inset capsules under the opening post (and its poll).
     private var actionPills: some View {
         HStack(spacing: 8) {
-            pillButton(
-                icon: isThreadLiked ? "heart.fill" : "heart",
-                text: shownThreadAgreeNum > 0 ? shownThreadAgreeNum.abbreviated : "点赞",
-                filled: isThreadLiked
+            togglePill(
+                iconOn: "heart.fill", iconOff: "heart", checked: isThreadLiked,
+                text: shownThreadAgreeNum > 0 ? shownThreadAgreeNum.abbreviated : "点赞"
             ) {
                 Task { await threadAgree() }
             }
             .accessibilityLabel("给主题点赞")
             .accessibilityValue(isThreadLiked ? "已点赞" : "未点赞")
-            pillButton(
-                icon: stored ? "star.fill" : "star",
-                text: stored ? "已收藏" : "收藏",
-                filled: stored
+            togglePill(
+                iconOn: "star.fill", iconOff: "star", checked: stored,
+                text: stored ? "已收藏" : "收藏"
             ) {
                 Task { await toggleStore() }
             }
             ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
                 pillLabel(icon: "square.and.arrow.up", text: "分享", filled: false)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressButtonStyle(scale: 0.95))
         }
         .padding(.horizontal, OolongTheme.padding)
         .padding(.vertical, 8)
     }
 
-    private func pillButton(icon: String, text: String, filled: Bool, action: @escaping () -> Void) -> some View {
+    /// A pill whose icon is a toggle (like, store): the icon pops in on the upstream
+    /// ToggleIcon spring when it turns on, and the pill shrinks a little while
+    /// pressed, as a capsule button does upstream.
+    private func togglePill(iconOn: String, iconOff: String, checked: Bool, text: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            pillLabel(icon: icon, text: text, filled: filled)
+            HStack(spacing: 6) {
+                ToggleIcon(checked: checked, on: iconOn, off: iconOff)
+                Text(text)
+                    .contentTransition(.opacity)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(checked ? OolongTheme.accentText : Color.primary)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(OolongTheme.inset, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle(scale: 0.95))
+        .animation(OolongMotion.settle, value: text)
     }
 
     private func pillLabel(icon: String, text: String, filled: Bool) -> some View {
@@ -539,9 +588,10 @@ struct ThreadDetailView: View {
             .background(.ultraThinMaterial, in: Capsule())
             .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle(scale: 0.98))
         .padding(.horizontal, 16)
         .padding(.bottom, 100)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     /// Walks the pages up to the one asked for, so a long thread can be skipped into.
@@ -562,7 +612,7 @@ struct ThreadDetailView: View {
         guard !isLoading else { return }
         page = 0
         totalPages = 1
-        posts = []
+        withAnimation(OolongMotion.fadeOut) { posts = [] }
         hasMore = true
         await loadMore(refresh: true)
     }
@@ -585,7 +635,7 @@ struct ThreadDetailView: View {
             if let thread = result.thread, thread.id != 0 { threadInfo = thread }
             totalPages = max(1, result.page.totalPage)
             let fresh = result.posts.filter { post in !posts.contains { $0.id == post.id } }
-            posts.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { posts.append(contentsOf: fresh) }
             // The server says which floors this account already liked, so the mark survives a
             // relaunch instead of starting blank every time. The replies under a floor
             // carry the same mark.
@@ -607,11 +657,11 @@ struct ThreadDetailView: View {
     /// finishes hearing it. While VoiceOver is running the note stays until the
     /// next one or a navigation, so it can always be re-read.
     private func showToast(_ text: String) {
-        toast = text
+        withAnimation(OolongMotion.settle) { toast = text }
         guard !voiceOverEnabled else { return }
         Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if toast == text { toast = nil }
+            if toast == text { withAnimation(OolongMotion.fadeOut) { toast = nil } }
         }
     }
 
@@ -662,10 +712,10 @@ struct ThreadDetailView: View {
                 postId: post.id,
                 forumId: forumId,
                 page: 1,
-                byTime: true,
+                byTime: SettingsStore.shared.subPostSort == "earliest",
                 previewIds: post.subPosts.map { $0.id }
             )
-            expanded[post.id] = result.posts
+            withAnimation(OolongMotion.settle) { expanded[post.id] = result.posts }
             for sub in result.posts where sub.hasAgree { agreedPosts.insert(sub.id) }
         } catch {
             errorMessage = error.localizedDescription
@@ -754,8 +804,8 @@ struct ThreadDetailView: View {
     private func delete(_ post: PostModel) async {
         do {
             try await FormAPI.shared.deletePost(threadId: current.id, postId: post.id, forumId: forumId)
-            posts.removeAll { $0.id == post.id }
-            toast = "已删除"
+            withAnimation(OolongMotion.dismiss) { posts.removeAll { $0.id == post.id } }
+            withAnimation(OolongMotion.settle) { toast = "已删除" }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -765,7 +815,7 @@ struct ThreadDetailView: View {
     private func deleteThread() async {
         do {
             try await FormAPI.shared.deleteThread(threadId: current.id, forumId: forumId)
-            toast = "已删除主题"
+            withAnimation(OolongMotion.settle) { toast = "已删除主题" }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -799,19 +849,32 @@ struct PostCell: View {
     private var isAgreed: Bool { agreedPosts.contains(post.id) }
 
     /// Floors show a few replies; "楼中楼默认折叠" hides even those until the cell is expanded.
+    /// 经典样式 never shows replies inline: the capsule opens the replies page instead.
+    /// Either way the replies come out in the 楼中楼排序 order.
     private var subPosts: [SubPostModel] {
-        if let expandedSubPosts { return expandedSubPosts }
-        return SettingsStore.shared.subPostsCollapsed ? [] : post.subPosts
+        if SettingsStore.shared.subPostStyle == "classic" { return [] }
+        let base: [SubPostModel]
+        if let expandedSubPosts {
+            base = expandedSubPosts
+        } else {
+            base = SettingsStore.shared.subPostsCollapsed ? [] : post.subPosts
+        }
+        return SettingsStore.shared.sortedSubPosts(base)
     }
 
     /// The replies are hidden even from the preview, so only the capsule shows.
+    /// In 经典样式 the capsule is the only way in, so it always shows when there are replies.
     private var isSubCollapsed: Bool {
-        expandedSubPosts == nil && SettingsStore.shared.subPostsCollapsed
+        if SettingsStore.shared.subPostStyle == "classic" { return true }
+        return expandedSubPosts == nil && SettingsStore.shared.subPostsCollapsed
     }
 
-    /// The time, plus the IP location when the server sent one.
+    /// The time, plus the IP location when the server sent one and it is not hidden.
     private var timeAndIP: String {
-        post.location.isEmpty ? post.createdDate.relativeDescription : "\(post.createdDate.relativeDescription) · \(post.location)"
+        guard !SettingsStore.shared.hideIpLocation, !post.location.isEmpty else {
+            return post.createdDate.relativeDescription
+        }
+        return "\(post.createdDate.relativeDescription) · \(post.location)"
     }
 
     var body: some View {
@@ -906,14 +969,14 @@ struct PostCell: View {
                         .buttonStyle(.plain)
                 }
                 Button(action: onAgree) {
-                    Image(systemName: isAgreed ? "heart.fill" : "heart")
+                    ToggleIcon(checked: isAgreed, on: "heart.fill", off: "heart")
                         .font(.system(size: 16))
                         .foregroundStyle(isAgreed ? OolongTheme.accentText : OolongTheme.secondaryText)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressButtonStyle(scale: 0.9))
                 .accessibilityLabel("点赞")
                 .accessibilityValue(isAgreed ? "已点赞" : "未点赞")
             }
@@ -954,7 +1017,8 @@ struct PostCell: View {
                     }
                     .padding(10)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressButtonStyle(scale: 0.98))
+                .transition(OolongMotion.swap)
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     Rectangle()
@@ -978,16 +1042,18 @@ struct PostCell: View {
                                     Text("展开 \(post.subPostNumber) 条回复").font(.caption2)
                                 }
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(PressButtonStyle(scale: 0.95))
                             .foregroundStyle(OolongTheme.accentText)
                         }
                     }
                 }
                 .padding(10)
+                .transition(OolongMotion.swap)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+        .animation(OolongMotion.fadeIn, value: isLoadingFloor)
     }
 }
 
@@ -1012,7 +1078,10 @@ struct SubReplyRow: View {
     }
 
     private var timeAndIP: String {
-        sub.location.isEmpty ? sub.createdDate.relativeDescription : "\(sub.createdDate.relativeDescription) · \(sub.location)"
+        guard !SettingsStore.shared.hideIpLocation, !sub.location.isEmpty else {
+            return sub.createdDate.relativeDescription
+        }
+        return "\(sub.createdDate.relativeDescription) · \(sub.location)"
     }
 
     var body: some View {
@@ -1027,10 +1096,10 @@ struct SubReplyRow: View {
                         .lineLimit(expanded ? nil : 4)
                 }
                 if sub.text.count > 100 {
-                    Button(expanded ? "收起" : "展开") { expanded.toggle() }
+                    Button(expanded ? "收起" : "展开") { withAnimation(OolongMotion.settle) { expanded.toggle() } }
                         .font(.caption2)
                         .foregroundStyle(OolongTheme.accentText)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(PressButtonStyle(scale: 0.95))
                 }
                 // A reply that is only a picture used to show as the literal
                 // text "[图片]"; its pictures are thumbnails here instead,
@@ -1054,11 +1123,12 @@ struct SubReplyRow: View {
                     Spacer()
                     Button(action: onAgree) {
                         HStack(spacing: 3) {
-                            Image(systemName: isAgreed ? "heart.fill" : "heart")
+                            ToggleIcon(checked: isAgreed, on: "heart.fill", off: "heart")
                                 .font(.system(size: 16))
                             if shownAgreeNum > 0 {
                                 Text(shownAgreeNum.abbreviated)
                                     .font(.caption)
+                                    .contentTransition(.opacity)
                             }
                         }
                         .foregroundStyle(isAgreed ? OolongTheme.accentText : OolongTheme.secondaryText)
@@ -1066,7 +1136,8 @@ struct SubReplyRow: View {
                         .padding(.vertical, 4)
                         .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressButtonStyle(scale: 0.9))
+                    .animation(OolongMotion.settle, value: shownAgreeNum)
                     .accessibilityLabel("给这条回复点赞")
                     .accessibilityValue(isAgreed ? "已点赞" : "未点赞")
                 }

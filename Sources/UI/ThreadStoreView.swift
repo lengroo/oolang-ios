@@ -3,6 +3,7 @@ import SwiftUI
 /// 我的收藏, from c/f/post/threadstore.
 struct ThreadStoreView: View {
     @EnvironmentObject private var account: AccountModel
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var threads: [ThreadSummary] = []
     @State private var page = 0
     @State private var hasMore = true
@@ -15,6 +16,7 @@ struct ThreadStoreView: View {
         List {
             if let errorMessage {
                 ErrorBanner(message: errorMessage) { Task { await reload() } }
+                    .transition(.opacity)
             }
             if threads.isEmpty && isLoading {
                 LoadingRow()
@@ -25,10 +27,17 @@ struct ThreadStoreView: View {
                     detail: "在帖子的菜单里可以收藏"
                 )
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
             ForEach(threads) { thread in
                 NavigationLink {
-                    ThreadDetailView(thread: thread, forumName: thread.forumName)
+                    // 收藏页的打开设置: 只看楼主、倒序, from 浏览 → 帖子.
+                    ThreadDetailView(
+                        thread: thread,
+                        forumName: thread.forumName,
+                        seeLz: settings.collectThreadSeeLz,
+                        initialSortType: settings.collectThreadDescSort ? 1 : nil
+                    )
                 } label: {
                     ThreadRowView(
                         thread: thread,
@@ -67,7 +76,7 @@ struct ThreadStoreView: View {
         guard !isLoading else { return }
         page = 0
         hasMore = true
-        threads = []
+        withAnimation(OolongMotion.fadeOut) { threads = [] }
         await loadMore()
     }
 
@@ -79,7 +88,7 @@ struct ThreadStoreView: View {
             let next = page + 1
             let result = try await FormAPI.shared.threadStore(page: next)
             let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
-            threads.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { threads.append(contentsOf: fresh) }
             // The store page carries no has-more flag: an empty page is the end.
             hasMore = !fresh.isEmpty
             page = next

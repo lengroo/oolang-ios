@@ -15,6 +15,7 @@ struct FollowedForumsView: View {
         List {
             if let errorMessage {
                 ErrorBanner(message: errorMessage) { Task { await reload() } }
+                    .transition(.opacity)
             }
             if let signMessage {
                 Text(signMessage)
@@ -24,6 +25,8 @@ struct FollowedForumsView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                    .transition(.opacity)
+                    .contentTransition(.opacity)
             }
 
             if forums.isEmpty && !isLoading && errorMessage == nil {
@@ -33,6 +36,7 @@ struct FollowedForumsView: View {
                     detail: "去吧里点一下关注就会出现在这里"
                 )
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
             ForEach(forums) { forum in
                 NavigationLink {
@@ -81,6 +85,7 @@ struct FollowedForumsView: View {
                 } label: {
                     if signing { ProgressView() } else { Text("一键签到") }
                 }
+                .animation(OolongMotion.fadeIn, value: signing)
                 .disabled(signing || forums.isEmpty)
             }
         }
@@ -92,7 +97,7 @@ struct FollowedForumsView: View {
         guard !isLoading else { return }
         page = 0
         hasMore = true
-        forums = []
+        withAnimation(OolongMotion.fadeOut) { forums = [] }
         await loadMore()
     }
 
@@ -104,7 +109,7 @@ struct FollowedForumsView: View {
             let next = page + 1
             let result = try await FormAPI.shared.followedForums(page: next)
             let fresh = result.forums.filter { forum in !forums.contains { $0.id == forum.id } }
-            forums.append(contentsOf: fresh)
+            withAnimation(OolongMotion.settle) { forums.append(contentsOf: fresh) }
             hasMore = result.hasMore && !fresh.isEmpty
             page = next
         } catch {
@@ -114,14 +119,14 @@ struct FollowedForumsView: View {
 
     private func signAll() async {
         signing = true
-        signMessage = "正在签到…"
+        withAnimation(OolongMotion.fadeIn) { signMessage = "正在签到…" }
         defer { signing = false }
         do {
             let report = try await SignAll.run()
-            signMessage = report.summary
+            withAnimation(OolongMotion.settle) { signMessage = report.summary }
             await reload()
         } catch {
-            signMessage = nil
+            withAnimation(OolongMotion.fadeOut) { signMessage = nil }
             errorMessage = error.localizedDescription
         }
     }

@@ -20,8 +20,10 @@ struct ExploreView: View {
     @EnvironmentObject private var account: AccountModel
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var blockRules = BlockRuleStore.shared
     @ObservedObject private var router = Router.shared
     @State private var tab: Tab = .recommend
+    @State private var path = NavigationPath()
     @State private var threads: [ThreadSummary] = []
     @State private var topics: [HotTopic] = []
     @State private var page = 0
@@ -49,7 +51,7 @@ struct ExploreView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     HStack {
@@ -128,6 +130,10 @@ struct ExploreView: View {
             // Before this, turning "打开时刷新信息流" off left the recommend page
             // blank until another tab was opened and switched back from.
             .task { if threads.isEmpty && topics.isEmpty { await reload() } }
+            // The floating bar only shows on a tab page: report how deep
+            // this tab's stack is, so RootView can slide the bar away.
+            .onChange(of: path) { _ in router.tabDepths[1] = path.count }
+            .onAppear { router.tabDepths[1] = path.count }
             .onChange(of: tab) { _ in Task { await reload() } }
             // Signing in while sitting on the 关注 tab loads it: the load is
             // skipped while signed out, so nothing would appear otherwise.
@@ -154,6 +160,7 @@ struct ExploreView: View {
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
             }
         }
+        .appFontSize()
     }
 
     // MARK: - 热门 rankings
@@ -258,7 +265,23 @@ struct ExploreView: View {
         NavigationLink {
             ThreadDetailView(thread: thread, forumName: thread.forumName)
         } label: {
-            ExploreRow(
+            // A blocked thread folds to one row with the reason; tapping it still opens it.
+            if let reason = blockRules.foldedReason(for: thread) {
+                HStack(spacing: 8) {
+                    Image(systemName: "eye.slash")
+                        .foregroundStyle(OolongTheme.secondaryText)
+                    Text("已屏蔽：\(reason)")
+                        .font(.subheadline)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("点开查看")
+                        .font(.caption)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                }
+                .padding(.vertical, 8)
+            } else {
+                ExploreRow(
                 thread: thread,
                 onOpenImage: { index in
                     viewerRequest = ViewerRequest(
@@ -293,6 +316,7 @@ struct ExploreView: View {
                 onBlockForum: { Task { await dislike(thread, reasonId: 7, extra: "fid") } },
                 showDislike: tab == .recommend
             )
+            }
         }
         .task {
             if thread.id == threads.last?.id { await loadMore() }
@@ -331,6 +355,8 @@ struct ExploreView: View {
                     !threads.contains { $0.id == thread.id }
                         && !dislikedThreadIds.contains(thread.id)
                         && !dislikedForumIds.contains(thread.forumId)
+                        && !blockRules.shouldRemove(thread)
+                        && !blockRules.shouldHide(thread)
                 }
                 threads.append(contentsOf: fresh)
                 // The recommend feed has no end: PersonalizedResponseData carries no
@@ -344,7 +370,11 @@ struct ExploreView: View {
             case .following:
                 guard account.isSignedIn else { return }
                 let result = try await ProtobufAPI.shared.userLike(pageTag: pageTag, lastRequestUnix: lastRequestUnix)
-                let fresh = result.threads.filter { thread in !threads.contains { $0.id == thread.id } }
+                let fresh = result.threads.filter { thread in
+                    !threads.contains { $0.id == thread.id }
+                        && !blockRules.shouldRemove(thread)
+                        && !blockRules.shouldHide(thread)
+                }
                 threads.append(contentsOf: fresh)
                 hasMore = result.hasMore && !fresh.isEmpty
                 pageTag = result.pageTag
@@ -355,6 +385,8 @@ struct ExploreView: View {
                 threads = result.threads.filter { thread in
                     !dislikedThreadIds.contains(thread.id)
                         && !dislikedForumIds.contains(thread.forumId)
+                        && !blockRules.shouldRemove(thread)
+                        && !blockRules.shouldHide(thread)
                 }
                 topics = result.topics
                 hasMore = false

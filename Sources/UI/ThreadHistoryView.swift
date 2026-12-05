@@ -15,6 +15,7 @@ struct ThreadHistoryView: View {
                     detail: "打开过的帖子会出现在这里"
                 )
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
             ForEach(entries) { entry in
                 NavigationLink {
@@ -54,7 +55,7 @@ struct ThreadHistoryView: View {
         .confirmationDialog("清空浏览记录？", isPresented: $confirmClear) {
             Button("清空", role: .destructive) {
                 ThreadHistory.clear()
-                entries = []
+                withAnimation(OolongMotion.dismiss) { entries = [] }
             }
             Button("取消", role: .cancel) {}
         }
