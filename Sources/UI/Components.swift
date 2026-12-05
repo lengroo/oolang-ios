@@ -128,7 +128,7 @@ struct CountPill: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(OolongTheme.emphasis, in: Capsule())
+                .background(Color.red, in: Capsule())
         }
     }
 }

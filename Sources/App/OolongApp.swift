@@ -89,6 +89,10 @@ struct RootView: View {
                 Color.clear.frame(height: 84)
             }
 
+            // Nagram-iOS style (NextAlone/Nagram-iOS, from its look — its UIKit
+            // code cannot be dropped into this SwiftUI app): a glass pill with a
+            // thin border, the selected tab in accent blue with no bubble behind
+            // it, and a matching glass search circle.
             HStack(spacing: 12) {
                 HStack(spacing: 2) {
                     ForEach(tabs, id: \.index) { item in
@@ -97,6 +101,7 @@ struct RootView: View {
                 }
                 .padding(6)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 100, style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 1))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                 // The active-state change must not animate the bar's layout:
                 // an animated font-weight change squeezes the buttons and the
@@ -107,10 +112,11 @@ struct RootView: View {
                     showSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(OolongTheme.accentDeep, in: Circle())
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 60, height: 60)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
                 }
                 .accessibilityLabel("搜索")
@@ -176,10 +182,9 @@ struct RootView: View {
                     .font(.system(size: 11, weight: active ? .semibold : .regular))
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? Color.primary : OolongTheme.secondaryText)
+            .foregroundStyle(active ? OolongTheme.accent : Color.primary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(active ? OolongTheme.emphasisSoft : Color.clear, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
         }
         // Equal-width buttons that fill the pill: the labels sit at the exact
         // width boundary at 11 pt, so a content-sized button lets a semibold
