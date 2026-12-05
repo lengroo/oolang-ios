@@ -31,12 +31,14 @@ struct OolongApp: App {
 /// The tabs, matching the Android app's main navigation: 首页, 动态, 消息, 我的.
 /// The bar itself is not the system tab bar: upstream floats a glass capsule above
 /// the content, with search as a separate floating button that opens the search
-/// page. The TabView underneath keeps the navigation, its own bar hidden.
+/// page. There is no TabView underneath either (see the body comment): the four
+/// tab pages live in a plain ZStack and only the selected one shows.
 struct RootView: View {
     @EnvironmentObject private var account: AccountModel
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var router = Router.shared
     @State private var tab = 0
+    @State private var mountedTabs: Set<Int> = [0]
     @State private var showSearch = false
 
     private var tabs: [(index: Int, label: String, systemImage: String)] {
@@ -51,22 +53,36 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            TabView(selection: Binding(get: { tab }, set: { tab = $0; router.selectedTab = $0 })) {
-                ForumHomeView()
-                    .tag(0)
-
-                if !settings.hideExplore {
-                    ExploreView()
-                        .tag(1)
+            // The four tabs, kept alive once visited. A TabView is deliberately
+            // not used here: it brings the system tab bar with it, and the bar's
+            // glass background keeps rendering as a blurred band under the
+            // floating pill even when the bar itself is hidden
+            // (.toolbar(.hidden, for: .tabBar) does not remove it on this iOS).
+            // A plain switch would destroy a tab's state on every leave, so the
+            // tabs stay mounted once visited and only the selected one is
+            // visible and hit-testable.
+            ZStack {
+                if mountedTabs.contains(0) {
+                    ForumHomeView()
+                        .opacity(tab == 0 ? 1 : 0)
+                        .allowsHitTesting(tab == 0)
                 }
-
-                MessageView()
-                    .tag(2)
-
-                MeView()
-                    .tag(3)
+                if !settings.hideExplore, mountedTabs.contains(1) {
+                    ExploreView()
+                        .opacity(tab == 1 ? 1 : 0)
+                        .allowsHitTesting(tab == 1)
+                }
+                if mountedTabs.contains(2) {
+                    MessageView()
+                        .opacity(tab == 2 ? 1 : 0)
+                        .allowsHitTesting(tab == 2)
+                }
+                if mountedTabs.contains(3) {
+                    MeView()
+                        .opacity(tab == 3 ? 1 : 0)
+                        .allowsHitTesting(tab == 3)
+                }
             }
-            .toolbar(.hidden, for: .tabBar)
             // The pill floats over the content, so the lists need room at the
             // bottom or their last row would slide underneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -82,6 +98,10 @@ struct RootView: View {
                 .padding(6)
                 .background(.ultraThinMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+                // The active-state change must not animate the bar's layout:
+                // an animated font-weight change squeezes the buttons and the
+                // labels wrap to two lines mid-switch.
+                .animation(nil, value: tab)
 
                 Button {
                     showSearch = true
@@ -114,6 +134,9 @@ struct RootView: View {
         }
         .onChange(of: router.selectedTab) { value in
             if tab != value { tab = value }
+        }
+        .onChange(of: tab) { value in
+            mountedTabs.insert(value)
         }
         // Hiding 动态 while it is selected leaves a blank tab: the selection
         // would point at a tab that no longer exists, so move back to 首页.
@@ -151,12 +174,17 @@ struct RootView: View {
                 }
                 Text(item.label)
                     .font(.system(size: 11, weight: active ? .semibold : .regular))
+                    .lineLimit(1)
             }
             .foregroundStyle(active ? Color.primary : OolongTheme.secondaryText)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(active ? OolongTheme.emphasisSoft : Color.clear, in: Capsule())
         }
+        // Equal-width buttons that fill the pill: the labels sit at the exact
+        // width boundary at 11 pt, so a content-sized button lets a semibold
+        // label wrap to two lines and the whole pill grows taller.
+        .frame(maxWidth: .infinity)
         .buttonStyle(.plain)
         .accessibilityLabel(item.label)
     }
