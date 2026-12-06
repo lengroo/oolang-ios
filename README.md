@@ -61,6 +61,19 @@ PORTING.md             协议移植细节
 
 本项目只实现与贴吧服务器通信的协议，与上游共用同一套 HTTP／protobuf 接口。`tools/verify_protocol.py` 可以不依赖 Xcode、直连服务器自检各接口。
 
-## 开源协议
+## 说明
 
-本项目基于 [HuanCheng65/Oolong](https://github.com/HuanCheng65/Oolong) 移植，遵循 **GNU General Public License v3.0**（见 [LICENSE](LICENSE)）。分发本程序（包括 IPA）时须同时提供源码，并保留上游版权说明。
+**本软件及源码仅供学习交流使用，严禁用于商业用途。**
+
+## 致谢
+
+本项目基于 [HuanCheng65/Oolong](https://github.com/HuanCheng65/Oolong) 移植；Oolong 基于 [TiebaLite](https://github.com/HuanCheng65/TiebaLite)，感谢它的所有贡献者。
+
++ [Starry-OvO/aiotieba: Asynchronous I/O Client for Baidu Tieba](https://github.com/Starry-OvO/aiotieba)
++ [n0099/tbclient.protobuf: 百度贴吧客户端 Protocol Buffers 定义文件合集](https://github.com/n0099/tbclient.protobuf)
+
+## 许可
+
+[GPL-3.0](LICENSE)
+
+分发本程序（包括 IPA）时须同时提供源码，并保留上游版权说明。
