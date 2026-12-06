@@ -25,7 +25,7 @@ jobs:
           # Decode it into the asset catalog before XcodeGen runs.
           set -euo pipefail
           mkdir -p /tmp/emoticons
-          base64 -d Resources/Emoticons/emoticons.tar.gz.b64 > /tmp/emoticons.tar.gz
+          base64 -d -i Resources/Emoticons/emoticons.tar.gz.b64 -o /tmp/emoticons.tar.gz
           tar -xzf /tmp/emoticons.tar.gz -C /tmp/emoticons
           for png in /tmp/emoticons/*.png; do
             name=$(basename "$png" .png)
