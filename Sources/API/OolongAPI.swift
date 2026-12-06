@@ -26,7 +26,11 @@ final class OolongAPI {
         page: Int,
         sortType: Int = 0,
         loadType: Int = 1,
-        refresh: Bool = false
+        refresh: Bool = false,
+        tabId: Int = 0,
+        tabName: String = "",
+        tabType: Int = 0,
+        forumId: Int64 = 0
     ) async throws -> ForumPage {
         let cacheKey = CacheKey.threads(forum: forumName, page: page, sort: sortType, onlyAuthor: false)
         // A pull to refresh asks for what is on the server now, so the stored page is only used
@@ -44,6 +48,14 @@ final class OolongAPI {
         data.string(1, encodedName)
         data.int32(2, 90)
         data.int32(3, 30)
+        // The tab this page is for: upstream's frs/page carries it on
+        // is_good (4, on for 精华, whose type is 12), tab_id (84), tab_name
+        // (86), tab_type (88), and forum_id (80, the forum's id when a tab is
+        // named). Without them the server answers its default tab, so 精华
+        // and 热门 cannot be asked for at all — they used to go through
+        // generalTabList instead, which upstream reserves for a forum's own
+        // custom tabs and answers empty for these fixed ids.
+        data.int32(4, tabType == 12 ? 1 : 0)
         data.int32(8, 1)
         data.int32(11, Int32(device.screenWidth))
         data.int32(12, Int32(device.screenHeight))
@@ -88,12 +100,12 @@ final class OolongAPI {
         data.string(75, "")
         data.string(76, TiebaConstants.frsLogParam)
         data.string(78, "")
-        data.int64(80, 0)
+        data.int64(80, forumId)
         data.string(82, "")
-        data.int32(84, 0)
-        data.string(86, "")
+        data.int32(84, Int32(tabId))
+        data.string(86, tabName)
         data.int32(87, 0)
-        data.int32(88, 0)
+        data.int32(88, Int32(tabType))
         data.int32(89, 0)
         data.int32(90, 0)
         data.int32(91, 0)

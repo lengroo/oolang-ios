@@ -665,25 +665,29 @@ struct ForumThreadListView: View {
                     )
                 case .good:
                     guard let forum else { return }
-                    result = try await ProtobufAPI.shared.generalTabList(
-                        forumId: forum.id,
+                    result = try await OolongAPI.shared.forumPage(
                         forumName: forumName,
+                        page: next,
+                        sortType: -1,
+                        loadType: next == 1 ? 1 : 3,
+                        refresh: refresh && next == 1,
                         tabId: 301,
                         tabName: "精华",
                         tabType: 12,
-                        page: next,
-                        shownThreads: threads.count
+                        forumId: forum.id
                     )
                 case .hot:
                     guard let forum else { return }
-                    result = try await ProtobufAPI.shared.generalTabList(
-                        forumId: forum.id,
+                    result = try await OolongAPI.shared.forumPage(
                         forumName: forumName,
+                        page: next,
+                        sortType: -1,
+                        loadType: next == 1 ? 1 : 3,
+                        refresh: refresh && next == 1,
                         tabId: 1,
                         tabName: "热门",
                         tabType: 13,
-                        page: next,
-                        shownThreads: threads.count
+                        forumId: forum.id
                     )
                 case .custom(let tab):
                     guard let forum else { return }
