@@ -434,7 +434,13 @@ struct TabSwipeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(
-            DragGesture(minimumDistance: 0)
+            // minimumDistance must stay above zero: at 0 the drag claims
+            // the touch the moment it lands, so no tap and no vertical
+            // scroll ever reaches the list or a button (build 18 broke
+            // both). At 10 a tap never reaches the threshold and the list
+            // still gets its scroll, while the stack attachment (not the
+            // list) is what took the lag out of the swipe.
+            DragGesture(minimumDistance: 10)
                 .onChanged { value in
                     // Only the tab's root page swipes: the gesture lives on
                     // the stack, so it also sees pushed pages, where it must
