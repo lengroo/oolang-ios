@@ -18,6 +18,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore bundled emoticons
+        run: |
+          # The classic emoticons ship as one base64 bundle (the push tool only
+          # carries text files, so the PNGs cannot live in the repo directly).
+          # Decode it into the asset catalog before XcodeGen runs.
+          set -euo pipefail
+          mkdir -p /tmp/emoticons
+          base64 -d Resources/Emoticons/emoticons.tar.gz.b64 > /tmp/emoticons.tar.gz
+          tar -xzf /tmp/emoticons.tar.gz -C /tmp/emoticons
+          for png in /tmp/emoticons/*.png; do
+            name=$(basename "$png" .png)
+            dest="Resources/Assets.xcassets/${name}.imageset/${name}.png"
+            test -d "Resources/Assets.xcassets/${name}.imageset" || { echo "::error::missing imageset for $name"; exit 1; }
+            cp "$png" "$dest"
+          done
+          count=$(ls Resources/Assets.xcassets/image_emoticon*.imageset/*.png | wc -l | tr -d ' ')
+          echo "emoticon pngs: $count"
+          test "$count" -eq 80 || { echo "::error::expected 80 emoticon pngs, got $count"; exit 1; }
+
       - name: Show toolchain
         run: |
           xcodebuild -version
