@@ -450,9 +450,15 @@ struct TabSwipeModifier: ViewModifier {
                           router.openPushes.isEmpty else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    // Only a clearly horizontal drag moves the tabs; a
-                    // vertical drag is the list scrolling.
-                    guard abs(dx) > abs(dy) * 2 else { return }
+                    // The swipe locks to horizontal once it starts: before it
+                    // starts, the drag must be more horizontal than vertical,
+                    // or the list keeps the touch for its scroll; after it
+                    // starts, the page keeps following the finger even if the
+                    // finger drifts diagonally. The old 2x rule held the page
+                    // still until the drag was clearly horizontal, so the page
+                    // lagged the finger at the start of every swipe.
+                    let dragging = router.dragTarget != nil || router.dragOffset != 0
+                    guard dragging || abs(dx) > abs(dy) else { return }
                     guard let current = order.firstIndex(of: router.selectedTab) else { return }
                     let targetIndex = dx < 0 ? current + 1 : current - 1
                     guard targetIndex >= 0, targetIndex < order.count else {
@@ -466,22 +472,27 @@ struct TabSwipeModifier: ViewModifier {
                     router.dragOffset = max(-pageWidth, min(pageWidth, dx))
                 }
                 .onEnded { value in
-                    let dx = value.translation.width
-                    let dy = value.translation.height
-                    guard abs(dx) > 60, abs(dx) > abs(dy) * 2,
+                    // A fling commits on its predicted end, not just on how
+                    // far the finger travelled: a quick flick over a short
+                    // distance still moves to the next tab, the way upstream's
+                    // pager does. The settle keeps the finger's velocity
+                    // (interactive spring) instead of a fixed 0.25s ease, so
+                    // the motion continues from where the finger left it.
+                    let predictedDx = value.predictedEndTranslation.width
+                    let predictedDy = value.predictedEndTranslation.height
+                    guard abs(predictedDx) > 60, abs(predictedDx) > abs(predictedDy),
                           let target = router.dragTarget else {
                         // Not far enough, or not horizontal: snap back.
-                        withAnimation(.easeOut(duration: 0.25)) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
                             router.dragOffset = 0
                             router.dragTarget = nil
                         }
                         return
                     }
                     // Commit: flip the tab and reset the offset in the same
-                    // transaction. The pages' animation on `tab` slides the
-                    // outgoing page out and the incoming page into place, so
-                    // the motion continues from where the finger left it.
-                    withAnimation(.easeInOut(duration: 0.25)) {
+                    // transaction, so the spring carries the pages from where
+                    // the finger left them to their settled places.
+                    withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
                         router.selectedTab = target
                         router.dragOffset = 0
                         router.dragTarget = nil

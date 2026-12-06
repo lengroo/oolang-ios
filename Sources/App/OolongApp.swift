@@ -114,10 +114,10 @@ struct RootView: View {
                         .allowsHitTesting(tab == 3)
                 }
             }
-            // The pages slide, the way upstream's pager does: a tab change
-            // animates the offsets, while the swipe itself only moves
-            // dragOffset, so the content follows the finger with no lag.
-            .animation(.easeInOut(duration: 0.25), value: tab)
+            // No animation modifier here: a tab change animates at its source
+            // (the pill tap slides with a 0.25s ease, the swipe commit settles
+            // with the finger's velocity in TabSwipeModifier). A value-based
+            // animation here would fight the swipe's spring on every commit.
             // The pill floats over the content, so the lists need room at the
             // bottom or their last row would slide underneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -207,6 +207,14 @@ struct RootView: View {
         }
         .onChange(of: tab) { value in
             mountedTabs.insert(value)
+            // Keep the neighbouring tabs mounted, the way a pager keeps the
+            // pages beside the one in view: the next swipe then has nothing
+            // to build, so it starts without a hitch.
+            let order = tabs.map { $0.index }
+            if let place = order.firstIndex(of: value) {
+                if place > 0 { mountedTabs.insert(order[place - 1]) }
+                if place + 1 < order.count { mountedTabs.insert(order[place + 1]) }
+            }
         }
         .onChange(of: router.dragTarget) { value in
             if let value { mountedTabs.insert(value) }
@@ -231,8 +239,10 @@ struct RootView: View {
                 router.reselectedTab = item.index
                 router.reselectCount += 1
             } else {
-                tab = item.index
-                router.selectedTab = item.index
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    tab = item.index
+                    router.selectedTab = item.index
+                }
             }
         } label: {
             VStack(spacing: 2) {

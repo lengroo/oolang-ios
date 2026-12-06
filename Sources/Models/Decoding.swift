@@ -585,11 +585,13 @@ enum PbDecode {
     }
 
     /// GeneralTabListResponseData: general_list 1, has_more 2, user_list 3, page_data 14.
-    /// It is not the forum page's shape — the threads are field 1, not field 7 — so the
-    /// forum page's decoder would come back empty here.
+    /// The threads ride in page_data first — the classic general_list is the
+    /// fallback when page_data yields nothing, the way upstream reads it — so a
+    /// tab whose server answer is all page_data no longer comes back empty.
     static func generalTabPage(_ bytes: [UInt8]) -> ForumPage {
         var reader = ProtoReader(bytes)
-        var threads: [ThreadSummary] = []
+        var classic: [ThreadSummary] = []
+        var laidOut: [ThreadSummary] = []
         var hasMore = false
         while let tag = reader.nextTag() {
             if tag.field == 2, tag.wire == .lengthDelimited {
@@ -598,8 +600,9 @@ enum PbDecode {
                 var inner = ProtoReader(data)
                 while let nested = inner.nextTag() {
                     switch (nested.field, nested.wire) {
-                    case (1, .lengthDelimited): threads.append(thread(inner.readBytes(), users: users))
+                    case (1, .lengthDelimited): classic.append(thread(inner.readBytes(), users: users))
                     case (2, .varint): hasMore = inner.readInt32() != 0
+                    case (14, .lengthDelimited): laidOut.append(contentsOf: feedListThreads(inner.readBytes(), listField: 1))
                     default: inner.skip(nested.wire)
                     }
                 }
@@ -609,18 +612,577 @@ enum PbDecode {
         }
         return ForumPage(
             forum: nil,
-            threads: threads,
+            threads: laidOut.isEmpty ? classic : laidOut,
             page: PageInfo(currentPage: 0, totalPage: 0, hasMore: hasMore, totalCount: 0)
         )
     }
 
+    // MARK: - Feed layout lists (page_data)
+
+    /// One piece of a card's title or abstract: a text run (type 1), an
+    /// emoticon (type 3, name is the image id, e.g. image_emoticon6), or a tag
+    /// (type 6, e.g. 精华). From tieba.feed.FeedContentResource.
+    private struct FeedPiece {
+        let type: Int
+        let text: String
+        let emojiName: String
+    }
+
+    /// The counts a card gives: agrees, replies, and the first floor's post id
+    /// (feed_social has one; feed_author_social does not).
+    private struct FeedCounts {
+        let agreeNum: Int
+        let hasAgree: Bool
+        let replyNum: Int
+        let firstPostId: Int64
+    }
+
+    /// One card component (tieba.feed.ComponentFactory), parsed into the pieces
+    /// the thread builder needs. Only the fields a thread list uses are read.
+    private struct FeedComponent {
+        var titlePieces: [FeedPiece] = []
+        var abstractPieces: [FeedPiece] = []
+        var portrait = ""
+        var nameShow = ""
+        var lastReplyTime: Int64 = 0
+        var pictures: [RichContent] = []
+        var video: TiebaVideo?
+        var social: FeedCounts?
+        var authorSocial: FeedCounts?
+    }
+
+    /// A thread card laid out by the server (tieba.feed.FeedLayout), from a
+    /// FeedPage (generalTabList page_data 14, feed_list 1) or a PageData (frs/page
+    /// page_data 126, feed_list 2). Upstream reads these first and only falls
+    /// back to the classic thread_list/general_list when they yield nothing:
+    /// with is_newfrs=1 the server puts the threads here, and the classic
+    /// lists come back short (page 1: 12 of 30) or empty (page 2+: 0) — which
+    /// is why 精华/热门 showed nothing and 最新 stopped after the first page.
+    static func feedListThreads(_ bytes: [UInt8], listField: Int) -> [ThreadSummary] {
+        var reader = ProtoReader(bytes)
+        var threads: [ThreadSummary] = []
+        while let tag = reader.nextTag() {
+            guard tag.field == listField, tag.wire == .lengthDelimited else {
+                reader.skip(tag.wire)
+                continue
+            }
+            threads.append(contentsOf: layoutFactoryThreads(reader.readBytes()))
+        }
+        return threads
+    }
+
+    /// One LayoutFactory: a "feed" card is a thread; a "frs_top_thread_card"
+    /// holds the forum's pinned threads; every other layout (a recommended
+    /// forum, a card of another kind) is left out, as upstream leaves it out.
+    private static func layoutFactoryThreads(_ bytes: [UInt8]) -> [ThreadSummary] {
+        var reader = ProtoReader(bytes)
+        var layout = ""
+        var feed: [UInt8]?
+        var topCard: [UInt8]?
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): layout = reader.readString()
+            case (2, .lengthDelimited): feed = reader.readBytes()
+            case (5, .lengthDelimited): topCard = reader.readBytes()
+            default: reader.skip(tag.wire)
+            }
+        }
+        if layout == "feed", let feed, let thread = feedLayoutThread(feed) {
+            return [thread]
+        }
+        if layout == "frs_top_thread_card", let topCard {
+            return topCardThreads(topCard)
+        }
+        return []
+    }
+
+    /// The pinned threads, under a "frs_top_thread_card" layout: each of the
+    /// card's components carries one pinned thread in its frs_top_thread field.
+    private static func topCardThreads(_ bytes: [UInt8]) -> [ThreadSummary] {
+        var reader = ProtoReader(bytes)
+        var threads: [ThreadSummary] = []
+        while let tag = reader.nextTag() {
+            guard tag.field == 1, tag.wire == .lengthDelimited else {
+                reader.skip(tag.wire)
+                continue
+            }
+            var component = ProtoReader(reader.readBytes())
+            while let inner = component.nextTag() {
+                if inner.field == 24, inner.wire == .lengthDelimited,
+                   let thread = topThread(component.readBytes()) {
+                    threads.append(thread)
+                } else {
+                    component.skip(inner.wire)
+                }
+            }
+        }
+        return threads
+    }
+
+    /// A thread's card: its components, and the facts the card gives as text
+    /// under business_info. Mirrors upstream's FeedThreadMapping.toThreadSummary.
+    /// A card with nothing to show but its author is left out, as upstream
+    /// leaves it out; so is an advert card (card_type afd/bear/*Ad/*Adx, or a
+    /// promoted thread_type 76/79/80).
+    private static func feedLayoutThread(_ bytes: [UInt8]) -> ThreadSummary? {
+        var reader = ProtoReader(bytes)
+        var facts: [String: String] = [:]
+        var cardType = ""
+        var components: [FeedComponent] = []
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): components.append(feedComponent(reader.readBytes()))
+            case (5, .lengthDelimited):
+                let kv = feedKV(reader.readBytes())
+                facts[kv.key] = kv.value
+            case (7, .lengthDelimited):
+                let kv = feedKV(reader.readBytes())
+                if kv.key == "card_type" { cardType = kv.value }
+            default: reader.skip(tag.wire)
+            }
+        }
+        guard let id = Int64(facts["thread_id"] ?? "") else { return nil }
+        let threadType = Int(facts["thread_type"] ?? "") ?? 0
+        if cardType == "afd" || cardType == "bear"
+            || cardType.hasSuffix("Ad") || cardType.hasSuffix("Adx")
+            || [76, 79, 80].contains(threadType) {
+            return nil
+        }
+        let titlePieces = components.flatMap { $0.titlePieces }
+        let serverTitle = facts["title"] ?? ""
+        let title = serverTitle.isEmpty
+            ? titlePieces.filter { $0.type != 6 }.map { $0.type == 1 ? $0.text : "" }.joined()
+            : serverTitle
+        let abstracts = components.flatMap { $0.abstractPieces }.compactMap { piece -> RichContent? in
+            switch piece.type {
+            case 1:
+                piece.text.isEmpty ? nil : RichContent(
+                    type: 0, text: piece.text, link: "", src: "", bigSrc: "", width: 0, height: 0)
+            case 3:
+                piece.emojiName.isEmpty ? nil : RichContent(
+                    type: 2, text: piece.emojiName, link: "", src: "", bigSrc: "", width: 0, height: 0)
+            default: return nil
+            }
+        }
+        let pictures = components.flatMap { $0.pictures }
+        let video = components.compactMap { $0.video }.first
+        // A card with nothing to show but its author is left out.
+        if title.isEmpty && abstracts.isEmpty && pictures.isEmpty && video == nil { return nil }
+        let counts = components.compactMap { $0.social }.first
+            ?? components.compactMap { $0.authorSocial }.first
+        let portrait = components.map { $0.portrait }.first { !$0.isEmpty } ?? ""
+        let nameShow = components.map { $0.nameShow }.first { !$0.isEmpty } ?? ""
+        let userId = Int64(facts["user_id"] ?? "") ?? 0
+        let author: TiebaUser? = (userId == 0 && nameShow.isEmpty && portrait.isEmpty) ? nil
+            : TiebaUser(id: userId, name: "", nameShow: nameShow, portrait: portrait, level: 0)
+        let lastReplyTime = components.map { $0.lastReplyTime }.max() ?? 0
+        let createTime = Int(facts["create_time"] ?? "") ?? Int(lastReplyTime)
+        return ThreadSummary(
+            id: id, title: title, replyNum: counts?.replyNum ?? 0, viewNum: 0,
+            agreeNum: counts?.agreeNum ?? 0, commentNum: counts?.replyNum ?? 0,
+            createTime: createTime, isTop: false,
+            isGood: titlePieces.contains { $0.type == 6 && $0.text == "精华" },
+            author: author, abstracts: abstracts,
+            forumId: Int64(facts["forum_id"] ?? "") ?? 0,
+            forumName: facts["forum_name"] ?? "",
+            video: video, media: pictures, poll: nil,
+            firstPostId: counts?.firstPostId ?? 0,
+            hasAgree: counts?.hasAgree ?? false,
+            isActivity: threadType == 41
+        )
+    }
+
+    /// A pinned thread, as the card of the forum's pinned threads lists it.
+    /// Mirrors upstream's FeedThreadMapping.toTopThreadSummary.
+    private static func topThread(_ bytes: [UInt8]) -> ThreadSummary? {
+        var reader = ProtoReader(bytes)
+        var facts: [String: String] = [:]
+        var titlePieces: [FeedPiece] = []
+        var abstractPieces: [FeedPiece] = []
+        var pictures: [RichContent] = []
+        var portrait = ""
+        var nameShow = ""
+        var counts: FeedCounts?
+        var tid: Int64 = 0
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): titlePieces.append(feedPiece(reader.readBytes()))
+            case (2, .lengthDelimited):
+                var picAbstract = ProtoReader(reader.readBytes())
+                while let inner = picAbstract.nextTag() {
+                    switch (inner.field, inner.wire) {
+                    case (1, .lengthDelimited): pictures.append(picContent(picAbstract.readBytes()))
+                    case (3, .lengthDelimited): abstractPieces.append(feedPiece(picAbstract.readBytes()))
+                    default: picAbstract.skip(inner.wire)
+                    }
+                }
+            case (3, .lengthDelimited):
+                let social = feedAuthorSocial(reader.readBytes())
+                portrait = social.portrait
+                nameShow = social.nameShow
+                counts = social.counts
+                tid = social.tid
+            case (4, .lengthDelimited):
+                let kv = feedKV(reader.readBytes())
+                facts[kv.key] = kv.value
+            default: reader.skip(tag.wire)
+            }
+        }
+        guard let id = Int64(facts["thread_id"] ?? "") ?? (tid == 0 ? nil : tid) else { return nil }
+        let serverTitle = facts["title"] ?? ""
+        let title = serverTitle.isEmpty
+            ? titlePieces.filter { $0.type != 6 }.map { $0.type == 1 ? $0.text : "" }.joined()
+            : serverTitle
+        let abstracts = abstractPieces.compactMap { piece -> RichContent? in
+            switch piece.type {
+            case 1:
+                piece.text.isEmpty ? nil : RichContent(
+                    type: 0, text: piece.text, link: "", src: "", bigSrc: "", width: 0, height: 0)
+            case 3:
+                piece.emojiName.isEmpty ? nil : RichContent(
+                    type: 2, text: piece.emojiName, link: "", src: "", bigSrc: "", width: 0, height: 0)
+            default: return nil
+            }
+        }
+        if title.isEmpty && abstracts.isEmpty && pictures.isEmpty { return nil }
+        let userId = Int64(facts["user_id"] ?? "") ?? 0
+        let author: TiebaUser? = (userId == 0 && nameShow.isEmpty && portrait.isEmpty) ? nil
+            : TiebaUser(id: userId, name: "", nameShow: nameShow, portrait: portrait, level: 0)
+        return ThreadSummary(
+            id: id, title: title, replyNum: counts?.replyNum ?? 0, viewNum: 0,
+            agreeNum: counts?.agreeNum ?? 0, commentNum: counts?.replyNum ?? 0,
+            createTime: Int(facts["create_time"] ?? "") ?? 0, isTop: true,
+            isGood: titlePieces.contains { $0.type == 6 && $0.text == "精华" },
+            author: author, abstracts: abstracts,
+            forumId: Int64(facts["forum_id"] ?? "") ?? 0,
+            forumName: facts["forum_name"] ?? "",
+            video: nil, media: pictures, poll: nil,
+            firstPostId: 0,
+            hasAgree: counts?.hasAgree ?? false,
+            isActivity: false
+        )
+    }
+
+    /// One card component (tieba.feed.ComponentFactory): the title and abstract
+    /// lines, the head, the pictures, the video, and the counts — from the
+    /// feed_social field when it has them, else from feed_author_social.
+    private static func feedComponent(_ bytes: [UInt8]) -> FeedComponent {
+        var component = FeedComponent()
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (3, .lengthDelimited): component.titlePieces = contentPieces(reader.readBytes())
+            case (4, .lengthDelimited): component.abstractPieces = contentPieces(reader.readBytes())
+            case (5, .lengthDelimited):
+                let head = feedHead(reader.readBytes())
+                component.portrait = head.portrait
+                component.nameShow = head.nameShow
+                component.lastReplyTime = head.lastReplyTime
+            case (7, .lengthDelimited): component.pictures = feedPics(reader.readBytes())
+            case (8, .lengthDelimited): component.social = feedSocial(reader.readBytes())
+            case (9, .lengthDelimited): component.video = feedVideo(reader.readBytes())
+            case (25, .lengthDelimited): component.authorSocial = feedAuthorSocial(reader.readBytes()).counts
+            default: reader.skip(tag.wire)
+            }
+        }
+        return component
+    }
+
+    /// One key/value pair (tieba.feed.FeedKV): key 1, value 2.
+    private static func feedKV(_ bytes: [UInt8]) -> (key: String, value: String) {
+        var key = ""
+        var value = ""
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): key = reader.readString()
+            case (2, .lengthDelimited): value = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (key, value)
+    }
+
+    /// A line of text, pieces after pieces (tieba.feed.ContentComponent):
+    /// its data field holds one FeedContentResource per piece.
+    private static func contentPieces(_ bytes: [UInt8]) -> [FeedPiece] {
+        var reader = ProtoReader(bytes)
+        var pieces: [FeedPiece] = []
+        while let tag = reader.nextTag() {
+            guard tag.field == 1, tag.wire == .lengthDelimited else {
+                reader.skip(tag.wire)
+                continue
+            }
+            pieces.append(feedPiece(reader.readBytes()))
+        }
+        return pieces
+    }
+
+    /// One text piece (tieba.feed.FeedContentResource): type 1, text_info 8
+    /// (text 1), emoji_info 10 (name 1, the image id).
+    private static func feedPiece(_ bytes: [UInt8]) -> FeedPiece {
+        var type = 0
+        var text = ""
+        var emojiName = ""
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): type = Int(reader.readInt32())
+            case (8, .lengthDelimited):
+                var textReader = ProtoReader(reader.readBytes())
+                while let inner = textReader.nextTag() {
+                    if inner.field == 1, inner.wire == .lengthDelimited {
+                        text = textReader.readString()
+                    } else {
+                        textReader.skip(inner.wire)
+                    }
+                }
+            case (10, .lengthDelimited):
+                var emojiReader = ProtoReader(reader.readBytes())
+                while let inner = emojiReader.nextTag() {
+                    if inner.field == 1, inner.wire == .lengthDelimited {
+                        emojiName = emojiReader.readString()
+                    } else {
+                        emojiReader.skip(inner.wire)
+                    }
+                }
+            default: reader.skip(tag.wire)
+            }
+        }
+        return FeedPiece(type: type, text: text, emojiName: emojiName)
+    }
+
+    /// A card's head (tieba.feed.FeedHeadComponent): the author's picture
+    /// (image_data img_url), the display name (the main_data symbol named
+    /// name_show), and the time the card shows (the extra_data symbol whose
+    /// text is a time, type 3).
+    private static func feedHead(_ bytes: [UInt8]) -> (portrait: String, nameShow: String, lastReplyTime: Int64) {
+        var portrait = ""
+        var nameShow = ""
+        var lastReplyTime: Int64 = 0
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited):
+                var img = ProtoReader(reader.readBytes())
+                while let inner = img.nextTag() {
+                    if inner.field == 1, inner.wire == .lengthDelimited {
+                        portrait = img.readString()
+                    } else {
+                        img.skip(inner.wire)
+                    }
+                }
+            case (2, .lengthDelimited), (3, .lengthDelimited):
+                let symbol = feedHeadSymbol(reader.readBytes())
+                if symbol.iconType == "name_show" { nameShow = symbol.text }
+                if tag.field == 3, symbol.textType == 3, let time = Int64(symbol.text) {
+                    lastReplyTime = time
+                }
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (portrait, nameShow, lastReplyTime)
+    }
+
+    /// One head symbol (tieba.feed.FeedHeadSymbol): type 2, text 3 (text 1,
+    /// type 7), business_info 8 — what the symbol stands for, under icon_type.
+    private static func feedHeadSymbol(_ bytes: [UInt8]) -> (text: String, textType: Int, iconType: String) {
+        var text = ""
+        var textType = 0
+        var iconType = ""
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (3, .lengthDelimited):
+                var textReader = ProtoReader(reader.readBytes())
+                while let inner = textReader.nextTag() {
+                    switch (inner.field, inner.wire) {
+                    case (1, .lengthDelimited): text = textReader.readString()
+                    case (7, .varint): textType = Int(textReader.readInt32())
+                    default: textReader.skip(inner.wire)
+                    }
+                }
+            case (8, .lengthDelimited):
+                let kv = feedKV(reader.readBytes())
+                if kv.key == "icon_type" { iconType = kv.value }
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (text, textType, iconType)
+    }
+
+    /// A card's pictures (tieba.feed.FeedPicComponent): PicInfo small 1, big 2,
+    /// origin 3, width 4, height 5, is_long_pic 6.
+    private static func feedPics(_ bytes: [UInt8]) -> [RichContent] {
+        var reader = ProtoReader(bytes)
+        var pictures: [RichContent] = []
+        while let tag = reader.nextTag() {
+            guard tag.field == 1, tag.wire == .lengthDelimited else {
+                reader.skip(tag.wire)
+                continue
+            }
+            pictures.append(picContent(reader.readBytes()))
+        }
+        return pictures
+    }
+
+    /// One picture (tieba.feed.PicInfo), as a RichContent the rows render:
+    /// small on src, big on bigSrc, the upload itself on originSrc.
+    private static func picContent(_ bytes: [UInt8]) -> RichContent {
+        var small = ""
+        var big = ""
+        var origin = ""
+        var width = 0
+        var height = 0
+        var isLongPic = false
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited): small = reader.readString()
+            case (2, .lengthDelimited): big = reader.readString()
+            case (3, .lengthDelimited): origin = reader.readString()
+            case (4, .varint): width = Int(reader.readUInt32())
+            case (5, .varint): height = Int(reader.readUInt32())
+            case (6, .varint): isLongPic = reader.readUInt32() == 1
+            default: reader.skip(tag.wire)
+            }
+        }
+        return RichContent(
+            type: 3, text: "", link: "", src: small, bigSrc: big,
+            width: width, height: height, originSrc: origin, isLongPic: isLongPic
+        )
+    }
+
+    /// The counts a card gives (tieba.feed.FeedSocialComponent): agree 1,
+    /// comment_num 2, first_post_id 10.
+    private static func feedSocial(_ bytes: [UInt8]) -> FeedCounts {
+        var agreeNum = 0
+        var hasAgree = false
+        var replyNum = 0
+        var firstPostId: Int64 = 0
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited):
+                let agree = feedAgree(reader.readBytes())
+                agreeNum = agree.agreeNum
+                hasAgree = agree.hasAgree
+            case (2, .varint): replyNum = Int(reader.readInt32())
+            case (10, .varint): firstPostId = reader.readInt64()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return FeedCounts(agreeNum: agreeNum, hasAgree: hasAgree, replyNum: replyNum, firstPostId: firstPostId)
+    }
+
+    /// The same counts on cards that give them under feed_author_social
+    /// instead (tieba.feed.FeedAuthorSocial): image_data 1, main_data 2,
+    /// agree 3, comment_num 4, tid 6. It carries no first_post_id.
+    private static func feedAuthorSocial(_ bytes: [UInt8]) -> (portrait: String, nameShow: String, counts: FeedCounts, tid: Int64) {
+        var portrait = ""
+        var nameShow = ""
+        var agreeNum = 0
+        var hasAgree = false
+        var replyNum = 0
+        var tid: Int64 = 0
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .lengthDelimited):
+                var img = ProtoReader(reader.readBytes())
+                while let inner = img.nextTag() {
+                    if inner.field == 1, inner.wire == .lengthDelimited {
+                        portrait = img.readString()
+                    } else {
+                        img.skip(inner.wire)
+                    }
+                }
+            case (2, .lengthDelimited):
+                let symbol = feedHeadSymbol(reader.readBytes())
+                if symbol.iconType == "name_show" { nameShow = symbol.text }
+            case (3, .lengthDelimited):
+                let agree = feedAgree(reader.readBytes())
+                agreeNum = agree.agreeNum
+                hasAgree = agree.hasAgree
+            case (4, .varint): replyNum = Int(reader.readInt32())
+            case (6, .varint): tid = reader.readInt64()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (portrait, nameShow, FeedCounts(agreeNum: agreeNum, hasAgree: hasAgree, replyNum: replyNum, firstPostId: 0), tid)
+    }
+
+    /// tieba.Agree: agreeNum 1, hasAgree 2.
+    private static func feedAgree(_ bytes: [UInt8]) -> (agreeNum: Int, hasAgree: Bool) {
+        var agreeNum: Int64 = 0
+        var hasAgree = false
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): agreeNum = reader.readInt64()
+            case (2, .varint): hasAgree = reader.readInt32() != 0
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (Int(agreeNum), hasAgree)
+    }
+
+    /// A card's video (tieba.feed.FeedVideoComponent): video_info 1, with
+    /// url 1, duration 2, width 3, height 4, thumbnail 6 (url 1, width 2, height 3).
+    private static func feedVideo(_ bytes: [UInt8]) -> TiebaVideo? {
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            guard tag.field == 1, tag.wire == .lengthDelimited else {
+                reader.skip(tag.wire)
+                continue
+            }
+            var field = ProtoReader(reader.readBytes())
+            var url = ""
+            var duration = 0
+            var width = 0
+            var height = 0
+            var thumbnail = ""
+            var thumbnailWidth = 0
+            var thumbnailHeight = 0
+            while let inner = field.nextTag() {
+                switch (inner.field, inner.wire) {
+                case (1, .lengthDelimited): url = field.readString()
+                case (2, .varint): duration = Int(field.readUInt32())
+                case (3, .varint): width = Int(field.readUInt32())
+                case (4, .varint): height = Int(field.readUInt32())
+                case (6, .lengthDelimited):
+                    var thumb = ProtoReader(field.readBytes())
+                    while let thumbTag = thumb.nextTag() {
+                        switch (thumbTag.field, thumbTag.wire) {
+                        case (1, .lengthDelimited): thumbnail = thumb.readString()
+                        case (2, .varint): thumbnailWidth = Int(thumb.readUInt32())
+                        case (3, .varint): thumbnailHeight = Int(thumb.readUInt32())
+                        default: thumb.skip(thumbTag.wire)
+                        }
+                    }
+                default: field.skip(inner.wire)
+                }
+            }
+            return TiebaVideo(
+                url: url, duration: duration, width: width, height: height,
+                thumbnail: thumbnail, thumbnailWidth: thumbnailWidth, thumbnailHeight: thumbnailHeight
+            )
+        }
+        return nil
+    }
+
     // MARK: - Responses
 
-    /// FrsPageResponse: error = 1, data = 2 (user 1, forum 2, page 4, thread_list 7).
+    /// FrsPageResponse: error = 1, data = 2 (user 1, forum 2, page 4, thread_list 7,
+    /// page_data 126). The threads ride in page_data first — the classic
+    /// thread_list is the fallback when page_data yields nothing, the way
+    /// upstream reads it — so pages after the first no longer come back empty.
+    /// Pinned threads the laid-out list missed are kept from the classic list.
     static func forumPage(_ bytes: [UInt8]) -> ForumPage {
         var reader = ProtoReader(bytes)
         var forum: ForumDetail?
-        var threads: [ThreadSummary] = []
+        var classic: [ThreadSummary] = []
+        var laidOut: [ThreadSummary] = []
         var page = PageInfo.first
         var tabs: [ForumTab] = []
         while let tag = reader.nextTag() {
@@ -633,8 +1195,9 @@ enum PbDecode {
                     switch (nested.field, nested.wire) {
                     case (2, .lengthDelimited): forum = forumDetail(inner.readBytes())
                     case (4, .lengthDelimited): page = self.page(inner.readBytes())
-                    case (7, .lengthDelimited): threads.append(thread(inner.readBytes(), users: users))
+                    case (7, .lengthDelimited): classic.append(thread(inner.readBytes(), users: users))
                     case (37, .lengthDelimited): tabs = navTabs(inner.readBytes())
+                    case (126, .lengthDelimited): laidOut.append(contentsOf: feedListThreads(inner.readBytes(), listField: 2))
                     default: inner.skip(nested.wire)
                     }
                 }
@@ -642,6 +1205,12 @@ enum PbDecode {
                 reader.skip(tag.wire)
             }
         }
+        var threads = laidOut.isEmpty ? classic : laidOut
+        // Pinned threads the laid-out list missed stay at the front.
+        let missingPinned = classic.filter { classicThread in
+            classicThread.isTop && !threads.contains { $0.id == classicThread.id }
+        }
+        if !missingPinned.isEmpty { threads = missingPinned + threads }
         return ForumPage(forum: forum, threads: threads, page: page, tabs: tabs)
     }
 

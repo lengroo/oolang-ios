@@ -219,7 +219,6 @@ struct FontSizeView: View {
     }
 
     private var draftScale: Double { followSystem ? systemScale : Self.steps[step] }
-    private var sliderValue: Double { followSystem ? positionOf(systemScale) : Double(step) }
 
     private var valueLabel: String {
         if followSystem { return "跟随系统 · \(Int((systemScale * 100).rounded()))%" }
@@ -250,13 +249,12 @@ struct FontSizeView: View {
                         Text("A")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(OolongTheme.secondaryText)
-                        Slider(value: Binding(
-                            get: { sliderValue },
-                            set: { value in
-                                followSystem = false
-                                step = min(max(Int(value.rounded()), 0), Self.steps.count - 1)
-                            }
-                        ), in: 0...Double(Self.steps.count - 1), step: 1)
+                        FontSizeSlider(
+                            last: Self.steps.count - 1,
+                            systemPosition: positionOf(systemScale),
+                            followSystem: $followSystem,
+                            step: $step
+                        )
                         Text("A")
                             .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(OolongTheme.secondaryText)
@@ -279,6 +277,88 @@ struct FontSizeView: View {
             settings.fontScaleFollowSystem = followSystem
             settings.fontScale = Self.steps[step]
         }
+    }
+}
+
+/// The font-size slider, drawn and dragged by hand. The stock SwiftUI Slider
+/// inside a Form barely moves: the list's scroll gesture wins the drag, and a
+/// stepped slider whose value sits off its grid (the system's 124% between two
+/// steps) snaps the knob back while the finger is still moving. Upstream's own
+/// Slider is custom for the same reason: the knob follows the finger while
+/// held, and only the committed value snaps to a step.
+private struct FontSizeSlider: View {
+    /// The last step, so the steps are 0...last.
+    let last: Int
+    /// Where the system's size falls along the steps, 0...last.
+    let systemPosition: Double
+    /// Whether the size follows the system (the knob then stands at the system position).
+    @Binding var followSystem: Bool
+    /// The step the knob stands on when it is not being dragged.
+    @Binding var step: Int
+
+    /// The knob's place along the track, 0...1, while it is being dragged; nil otherwise.
+    @State private var dragFraction: Double?
+    /// The last step a tick haptic played for, so a drag plays one per step.
+    @State private var hapticStep: Int?
+
+    private var shownFraction: Double {
+        if let dragFraction { return dragFraction }
+        let position = followSystem ? systemPosition : Double(step)
+        return position / Double(last)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let knobDiameter: CGFloat = 28
+            let travel = max(width - knobDiameter, 1)
+            let centerX = knobDiameter / 2 + shownFraction * travel
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(OolongTheme.secondaryText.opacity(0.3))
+                    .frame(height: 4)
+                Capsule()
+                    .fill(OolongTheme.accent)
+                    .frame(width: max(centerX, knobDiameter / 2), height: 4)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: knobDiameter, height: knobDiameter)
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    .offset(x: centerX - knobDiameter / 2)
+            }
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let fraction = min(max((value.location.x - knobDiameter / 2) / travel, 0), 1)
+                        dragFraction = fraction
+                        let nextStep = min(max(Int((fraction * Double(last)).rounded()), 0), last)
+                        if nextStep != step {
+                            step = nextStep
+                            if hapticStep != nextStep {
+                                hapticStep = nextStep
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                        }
+                        if followSystem { followSystem = false }
+                    }
+                    .onEnded { _ in
+                        dragFraction = nil
+                        hapticStep = nil
+                    }
+            )
+            .accessibilityLabel("字体大小")
+            .accessibilityAdjustableAction { direction in
+                followSystem = false
+                switch direction {
+                case .increment: step = min(step + 1, last)
+                case .decrement: step = max(step - 1, 0)
+                @unknown default: break
+                }
+            }
+        }
+        .frame(height: 28)
     }
 }
 

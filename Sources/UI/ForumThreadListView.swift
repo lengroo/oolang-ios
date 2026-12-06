@@ -643,74 +643,88 @@ struct ForumThreadListView: View {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
-        do {
-            let next = page + 1
-            let result: ForumPage
-            switch selectedTab {
-            case .latest:
-                result = try await OolongAPI.shared.forumPage(
-                    forumName: forumName,
-                    page: next,
-                    sortType: sortType,
-                    loadType: next == 1 ? 1 : 3,
-                    refresh: refresh && next == 1
-                )
-            case .good:
-                guard let forum else { return }
-                result = try await ProtobufAPI.shared.generalTabList(
-                    forumId: forum.id,
-                    forumName: forumName,
-                    tabId: 301,
-                    tabName: "精华",
-                    tabType: 12,
-                    page: next,
-                    shownThreads: threads.count
-                )
-            case .hot:
-                guard let forum else { return }
-                result = try await ProtobufAPI.shared.generalTabList(
-                    forumId: forum.id,
-                    forumName: forumName,
-                    tabId: 1,
-                    tabName: "热门",
-                    tabType: 13,
-                    page: next,
-                    shownThreads: threads.count
-                )
-            case .custom(let tab):
-                guard let forum else { return }
-                result = try await ProtobufAPI.shared.generalTabList(
-                    forumId: forum.id,
-                    forumName: forumName,
-                    tabId: tab.tabId,
-                    tabName: tab.tabName,
-                    tabType: tab.tabType,
-                    page: next,
-                    shownThreads: threads.count
-                )
-            }
-            if let detail = result.forum, detail.id != 0 {
-                forum = detail
-                following = detail.isLike
-                if next == 1 {
-                    // Opening a forum is a visit: record it with the avatar the
-                    // page itself carries, so 最近逛过 shows the real logo and
-                    // fills in from every tab, not just from 首页.
-                    ForumRecents.record(name: detail.name, avatar: detail.avatar)
-                    Task { await loadSignState() }
+        // A page can come back with no new threads while the server still has
+        // more (the list shifted between pages, or the page was all adverts):
+        // keep asking for the next page, at most 3 in a row, instead of
+        // stopping with a wrong "没有更多了". Upstream trusts pageHasMore alone.
+        var addedAny = false
+        var attempts = 0
+        while hasMore, attempts < 3 {
+            attempts += 1
+            do {
+                let next = page + 1
+                let result: ForumPage
+                switch selectedTab {
+                case .latest:
+                    result = try await OolongAPI.shared.forumPage(
+                        forumName: forumName,
+                        page: next,
+                        sortType: sortType,
+                        loadType: next == 1 ? 1 : 3,
+                        refresh: refresh && next == 1
+                    )
+                case .good:
+                    guard let forum else { return }
+                    result = try await ProtobufAPI.shared.generalTabList(
+                        forumId: forum.id,
+                        forumName: forumName,
+                        tabId: 301,
+                        tabName: "精华",
+                        tabType: 12,
+                        page: next,
+                        shownThreads: threads.count
+                    )
+                case .hot:
+                    guard let forum else { return }
+                    result = try await ProtobufAPI.shared.generalTabList(
+                        forumId: forum.id,
+                        forumName: forumName,
+                        tabId: 1,
+                        tabName: "热门",
+                        tabType: 13,
+                        page: next,
+                        shownThreads: threads.count
+                    )
+                case .custom(let tab):
+                    guard let forum else { return }
+                    result = try await ProtobufAPI.shared.generalTabList(
+                        forumId: forum.id,
+                        forumName: forumName,
+                        tabId: tab.tabId,
+                        tabName: tab.tabName,
+                        tabType: tab.tabType,
+                        page: next,
+                        shownThreads: threads.count
+                    )
                 }
+                if let detail = result.forum, detail.id != 0 {
+                    forum = detail
+                    following = detail.isLike
+                    if next == 1 {
+                        // Opening a forum is a visit: record it with the avatar the
+                        // page itself carries, so 最近逛过 shows the real logo and
+                        // fills in from every tab, not just from 首页.
+                        ForumRecents.record(name: detail.name, avatar: detail.avatar)
+                        Task { await loadSignState() }
+                    }
+                }
+                if !result.tabs.isEmpty { tabs = result.tabs }
+                let fresh = result.threads.filter { thread in
+                    !threads.contains { $0.id == thread.id }
+                }
+                if !fresh.isEmpty { addedAny = true }
+                withAnimation(OolongMotion.settle) { threads.append(contentsOf: fresh) }
+                page = next
+                hasMore = result.page.hasMore
+                if !fresh.isEmpty { break }
+            } catch {
+                errorMessage = error.localizedDescription
+                hasMore = false
             }
-            if !result.tabs.isEmpty { tabs = result.tabs }
-            let fresh = result.threads.filter { thread in
-                !threads.contains { $0.id == thread.id }
-            }
-            withAnimation(OolongMotion.settle) { threads.append(contentsOf: fresh) }
-            page = next
-            hasMore = result.page.hasMore && !fresh.isEmpty
-        } catch {
-            errorMessage = error.localizedDescription
-            hasMore = false
         }
+        // Three pages in a row added nothing: nothing more is coming from the
+        // client's view, so show the end instead of stalling silently.
+        if !addedAny { hasMore = false }
     }
 }
 

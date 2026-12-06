@@ -397,7 +397,9 @@ struct ForumHomeView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(OolongTheme.accentDeep)
                     Button {
-                        router.selectedTab = 1
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            router.selectedTab = 1
+                        }
                     } label: {
                         Text("随便看看")
                             .font(.subheadline.weight(.semibold))
