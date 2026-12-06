@@ -224,7 +224,13 @@ final class SettingsStore: ObservableObject {
     /// largest steps grow everything, chrome included.
     var effectiveSizeCategory: ContentSizeCategory? {
         guard !fontScaleFollowSystem else { return nil }
-        switch fontScale {
+        return Self.sizeCategory(for: fontScale)
+    }
+
+    /// A scale as a Dynamic Type category — the same table the font-size
+    /// page's preview uses for its draft.
+    static func sizeCategory(for scale: Double) -> ContentSizeCategory {
+        switch scale {
         case ..<0.85: return .extraSmall
         case ..<0.95: return .small
         case ..<1.05: return .large

@@ -185,6 +185,32 @@ struct FollowListPage {
     }
 }
 
+/// One page of the forums a user follows, from c/f/forum/like (form): has_more
+/// plus forum_list.non-gconforum, each with id, name, level_id, avatar, slogan.
+/// Upstream reads the same JSON; the protobuf version of this endpoint has no
+/// slogan field, which is why the profile's 关注吧 tab uses this call.
+struct LikedForumsPage {
+    let forums: [ForumSummary]
+    let hasMore: Bool
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        hasMore = JSONBody.string(object["has_more"]) == "1"
+        let list = (object["forum_list"] as? [String: Any])?["non-gconforum"]
+        forums = JSONBody.array(list).compactMap { item in
+            let forum = ForumSummary(
+                id: JSONBody.int64(item["id"]),
+                name: JSONBody.string(item["name"]),
+                avatar: JSONBody.string(item["avatar"]),
+                memberNum: 0,
+                postNum: 0,
+                slogan: JSONBody.string(item["slogan"])
+            )
+            return forum.id == 0 ? nil : forum
+        }
+    }
+}
+
 /// c/c/agree/opAgree
 struct AgreeResult {
     let agreeCount: Int

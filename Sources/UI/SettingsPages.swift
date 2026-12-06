@@ -16,31 +16,104 @@ extension View {
 
 // MARK: - 外观
 
-/// 外观：浅色/深色/跟随系统的预览卡、深色背景、主题色板、配色风格，再加上
-/// 搜索栏位置、刷新率、楼中楼样式、字体大小、减弱动效。
-/// 上游还有语言、应用图标、动态取色、界面风格、材质、通透度、预测性返回、
-/// 莫奈、系统壁纸、壁纸开关：语言由 iOS 系统按应用管理，图标没有可换的备选包，
-/// 动态取色与莫奈是 Android Monet（需要 Material tonal palette 生成），
-/// 界面风格与材质是悬浮条本身（在 OolongApp.swift 里），预测性返回是 Android
-/// 系统手势，系统壁纸的颜色 iOS 读不到，壁纸开关要全站半透明主题——这些都没有对应的开关。
+/// 外观：主题选择、搜索栏、楼中楼、字体大小和界面效果的入口 — upstream's
+/// CustomSettingsPage (settings/custom). Android-only rows are left out:
+/// 语言由 iOS 系统按应用管理；应用图标没有可换的备选包，动态取色是 Android
+/// Monet（需要 Material tonal palette 生成）；界面风格与材质是悬浮条本身
+/// （OolongApp.swift）；通透度要全站半透明主题；预测性返回是 Android 系统
+/// 手势；左右滑动切换页面的开关要改 Components.swift 里的手势，这轮没动
+/// 那个文件。刷新率是 iOS 才有的，留在页面底部。
 struct AppearanceSettingsView: View {
     @ObservedObject private var settings = SettingsStore.shared
-    @State private var showCustomColor = false
 
-    /// The font-size picker value: "system", or one of upstream's TextScale steps.
-    private var fontSizeSelection: Binding<String> {
-        Binding(
-            get: { settings.fontScaleFollowSystem ? "system" : String(settings.fontScale) },
-            set: { value in
-                if value == "system" {
-                    settings.fontScaleFollowSystem = true
-                } else {
-                    settings.fontScaleFollowSystem = false
-                    settings.fontScale = Double(value) ?? 1.0
-                }
-            }
-        )
+    /// The font size as the appearance page shows it: following the system,
+    /// or the percentage chosen — upstream's fontSizeValue (CustomSettingsPage.kt).
+    private var fontSizeValue: String {
+        settings.fontScaleFollowSystem ? "跟随系统" : "\(Int((settings.fontScale * 100).rounded()))%"
     }
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    ThemeSelectionView()
+                } label: {
+                    HStack {
+                        Text("主题选择")
+                        Spacer()
+                        Text(settings.accentName)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                }
+            } header: {
+                Text("主题")
+            }
+
+            Section {
+                NavigationLink {
+                    SearchPlacementView()
+                } label: {
+                    HStack {
+                        Text("搜索栏")
+                        Spacer()
+                        Text(settings.searchAtTop ? "首页顶部" : "底栏旁")
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                }
+                Picker("楼中楼样式", selection: $settings.subPostStyle) {
+                    Text("时间线").tag("timeline")
+                    Text("经典").tag("classic")
+                }
+                Toggle("默认收起楼中楼", isOn: $settings.subPostsCollapsed)
+            } footer: {
+                Text("时间线把回复直接展开在楼层下；经典把回复收到一个单独的页面里。")
+            }
+
+            Section {
+                NavigationLink {
+                    FontSizeView()
+                } label: {
+                    HStack {
+                        Text("字体大小")
+                        Spacer()
+                        Text(fontSizeValue)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                }
+            } header: {
+                Text("字体与图标")
+            }
+
+            Section {
+                Toggle("减弱动态效果", isOn: $settings.reduceMotion)
+            } header: {
+                Text("界面效果")
+            }
+
+            Section {
+                Picker("刷新率", selection: $settings.frameRate) {
+                    Text("120Hz").tag(120)
+                    Text("60Hz").tag(60)
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("仅在支持 ProMotion 的设备上生效；低电量模式下系统会强制 60Hz。")
+            }
+        }
+        .navigationTitle("外观")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
+    }
+}
+
+/// The theme page: light/dark/system preview cards, the dark background, the
+/// accent grid and the colour style — upstream's AppThemePage (settings/theme).
+/// Reached from 外观 → 主题选择 and from 我 → 主题选择. Monet, the system
+/// wallpaper swatch and the wallpaper switch are Android-only and stay out,
+/// the way build 17 left them.
+struct ThemeSelectionView: View {
+    @ObservedObject private var settings = SettingsStore.shared
+    @State private var showCustomColor = false
 
     /// The colour-style description under the theme section, upstream's strings.
     private var colorStyleDescription: String {
@@ -91,59 +164,244 @@ struct AppearanceSettingsView: View {
             } footer: {
                 Text(colorStyleDescription)
             }
-
-            Section {
-                Picker("搜索栏", selection: $settings.searchAtTop) {
-                    Text("底栏旁").tag(false)
-                    Text("顶部").tag(true)
-                }
-            }
-
-            Section {
-                Picker("刷新率", selection: $settings.frameRate) {
-                    Text("120Hz").tag(120)
-                    Text("60Hz").tag(60)
-                }
-                .pickerStyle(.segmented)
-            } footer: {
-                Text("仅在支持 ProMotion 的设备上生效；低电量模式下系统会强制 60Hz。")
-            }
-
-            Section {
-                Picker("楼中楼样式", selection: $settings.subPostStyle) {
-                    Text("时间线").tag("timeline")
-                    Text("经典").tag("classic")
-                }
-                Toggle("默认收起楼中楼", isOn: $settings.subPostsCollapsed)
-            } footer: {
-                Text("时间线把回复直接展开在楼层下；经典把回复收到一个单独的页面里。")
-            }
-
-            Section {
-                Picker("字体大小", selection: fontSizeSelection) {
-                    Text("跟随系统").tag("system")
-                    Text("特小").tag("0.8")
-                    Text("较小").tag("0.9")
-                    Text("默认").tag("1.0")
-                    Text("稍大").tag("1.1")
-                    Text("大").tag("1.2")
-                    Text("更大").tag("1.35")
-                    Text("很大").tag("1.5")
-                    Text("超大").tag("1.75")
-                    Text("最大").tag("2.0")
-                }
-            }
-
-            Section {
-                Toggle("减弱动态效果", isOn: $settings.reduceMotion)
-            }
         }
-        .navigationTitle("外观")
+        .navigationTitle("主题选择")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PushDepthReporter())
         .sheet(isPresented: $showCustomColor) {
             CustomColorSheet()
         }
+    }
+}
+
+/// The text size page: a thread and one of its floors at the size being
+/// chosen, a follow-the-system switch, and a slider over upstream's nine
+/// TextScale steps. The choice is a draft until the page is left, so the app
+/// isn't laid out again at every step — upstream's FontSizePage (settings/custom).
+struct FontSizeView: View {
+    @ObservedObject private var settings = SettingsStore.shared
+
+    /// Upstream's TextScale.Steps (designsystem/theme/TextScale.kt:26).
+    static let steps: [Double] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0]
+    static let stepNames = ["特小", "较小", "默认", "稍大", "大", "更大", "很大", "超大", "最大"]
+
+    @State private var followSystem: Bool
+    @State private var step: Int
+
+    init() {
+        let store = SettingsStore.shared
+        _followSystem = State(initialValue: store.fontScaleFollowSystem)
+        _step = State(initialValue: Self.nearestStep(to: store.fontScale))
+    }
+
+    /// The system's own size, from the body's preferred size at the
+    /// application's category: iOS exposes no scale factor directly, so it is
+    /// read off the font itself (17pt is the unscaled body size).
+    private var systemScale: Double {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
+        return Double(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize) / 17.0
+    }
+
+    /// The step nearest a scale — upstream's TextScale.stepOf.
+    private static func nearestStep(to scale: Double) -> Int {
+        steps.indices.min(by: { abs(steps[$0] - scale) < abs(steps[$1] - scale) }) ?? 2
+    }
+
+    /// Where a scale falls along the steps, between two of them if it isn't
+    /// one — upstream's positionOf (FontSizePage.kt).
+    private func positionOf(_ scale: Double) -> Double {
+        let steps = Self.steps
+        if scale <= steps.first! { return 0 }
+        if scale >= steps.last! { return Double(steps.count - 1) }
+        let upper = steps.firstIndex { $0 >= scale }!
+        let lower = upper - 1
+        return Double(lower) + (scale - steps[lower]) / (steps[upper] - steps[lower])
+    }
+
+    private var draftScale: Double { followSystem ? systemScale : Self.steps[step] }
+    private var sliderValue: Double { followSystem ? positionOf(systemScale) : Double(step) }
+
+    private var valueLabel: String {
+        if followSystem { return "跟随系统 · \(Int((systemScale * 100).rounded()))%" }
+        return "\(Self.stepNames[step]) · \(Int((Self.steps[step] * 100).rounded()))%"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                FontSizePreview(scale: draftScale)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            Section {
+                Toggle("跟随系统", isOn: $followSystem)
+            } footer: {
+                Text("系统当前 \(Int((systemScale * 100).rounded()))%")
+            }
+            Section {
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("字体大小")
+                        Spacer()
+                        Text(valueLabel)
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                    HStack(spacing: 12) {
+                        Text("A")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(OolongTheme.secondaryText)
+                        Slider(value: Binding(
+                            get: { sliderValue },
+                            set: { value in
+                                followSystem = false
+                                step = min(max(Int(value.rounded()), 0), Self.steps.count - 1)
+                            }
+                        ), in: 0...Double(Self.steps.count - 1), step: 1)
+                        Text("A")
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    }
+                    FontSizeTicks(systemAt: positionOf(systemScale) / Double(Self.steps.count - 1))
+                        .padding(.horizontal, 14)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .navigationTitle("字体大小")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
+        .onDisappear { save() }
+    }
+
+    /// Save the draft on leaving, the way upstream's leave() does.
+    private func save() {
+        if settings.fontScaleFollowSystem != followSystem || settings.fontScale != Self.steps[step] {
+            settings.fontScaleFollowSystem = followSystem
+            settings.fontScale = Self.steps[step]
+        }
+    }
+}
+
+/// A tick under each step, a longer one under the default, and the word for
+/// the system's size under where it is — upstream's Ticks (FontSizePage.kt).
+private struct FontSizeTicks: View {
+    /// Where the system's size falls along the steps, 0...1.
+    let systemAt: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<9, id: \.self) { i in
+                    Capsule()
+                        .fill(Color.primary.opacity(i == 2 ? 0.4 : 0.2))
+                        .frame(width: 2, height: i == 2 ? 8 : 4)
+                        .offset(x: w * Double(i) / 8 - 1)
+                }
+                Text("系统")
+                    .font(.system(size: 11))
+                    .foregroundStyle(OolongTheme.secondaryText)
+                    .offset(x: max(0, min(w - 24, w * systemAt - 12)), y: 12)
+            }
+        }
+        .frame(height: 28)
+    }
+}
+
+/// A thread in a list and a floor of it, as they show at the size being
+/// chosen — upstream's FontSizePreview (FontSizePage.kt). Only a picture:
+/// taps do nothing. The text uses semantic fonts so it follows the draft
+/// size; the preview runs on past its box, fading out at the bottom.
+private struct FontSizePreview: View {
+    let scale: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                Circle()
+                    .fill(OolongTheme.inset)
+                    .frame(width: 36, height: 36)
+                    .overlay(
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("我").font(.headline)
+                    Text("刚刚").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                }
+                Spacer()
+            }
+            Text("字大一点看帖更舒服")
+                .font(.headline)
+                .padding(.top, 8)
+            Text("拖动下面的滑块，这里会跟着变。离开这个页面后，整个应用都会用新的大小。")
+                .font(.body)
+                .padding(.top, 4)
+            HStack(spacing: 16) {
+                Text("Oolong吧")
+                    .font(.subheadline)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(OolongTheme.inset, in: Capsule())
+                Spacer()
+                Label("分享", systemImage: "square.and.arrow.up").font(.subheadline)
+                Label("1", systemImage: "text.bubble").font(.subheadline)
+                Label("点赞", systemImage: "heart").font(.subheadline)
+            }
+            .foregroundStyle(OolongTheme.secondaryText)
+            .padding(.top, 10)
+            Divider().padding(.vertical, 12)
+            HStack(spacing: 8) {
+                Text("Oolong").font(.headline)
+                Text("2L").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+            }
+            Text("顶栏、底栏和标签里的字不会无限变大，免得放不下。")
+                .font(.body)
+                .padding(.top, 4)
+            HStack {
+                Text("刚刚").font(.caption).foregroundStyle(OolongTheme.secondaryText)
+                Spacer()
+                Image(systemName: "heart").foregroundStyle(OolongTheme.secondaryText)
+            }
+            .padding(.top, 6)
+            HStack(alignment: .top, spacing: 8) {
+                Circle()
+                    .fill(OolongTheme.inset)
+                    .frame(width: 28, height: 28)
+                    .overlay(
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(OolongTheme.secondaryText)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text("我").font(.subheadline).fontWeight(.semibold)
+                        Text("楼主")
+                            .font(.caption)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(OolongTheme.emphasisSoft)
+                            .foregroundStyle(OolongTheme.emphasis)
+                    }
+                    Text("拖动下面的滑块，这里会跟着变。离开这个页面后，整个应用都会用新的大小。")
+                        .font(.subheadline)
+                }
+            }
+            .padding(.top, 10)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(OolongTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(OolongTheme.separator, lineWidth: 1))
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [OolongTheme.card.opacity(0), OolongTheme.card], startPoint: .top, endPoint: .bottom)
+                .frame(height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .environment(\.sizeCategory, SettingsStore.sizeCategory(for: scale))
+        .frame(height: 340, alignment: .top)
+        .clipped()
     }
 }
 
@@ -298,6 +556,109 @@ private struct AppearanceOption<Preview: View>: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Where search lives, as two miniature home pages: a round button beside
+/// the bottom bar, or a field under the home page's title — upstream's
+/// SearchPlacementPage (settings/custom).
+private struct SearchPlacementView: View {
+    @ObservedObject private var settings = SettingsStore.shared
+
+    var body: some View {
+        HStack(spacing: 20) {
+            AppearanceOption(name: "底栏旁", selected: !settings.searchAtTop) {
+                settings.searchAtTop = false
+            } preview: {
+                SearchPlacementPreview(atTop: false)
+            }
+            AppearanceOption(name: "首页顶部", selected: settings.searchAtTop) {
+                settings.searchAtTop = true
+            } preview: {
+                SearchPlacementPreview(atTop: true)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .navigationTitle("搜索栏")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
+    }
+}
+
+/// A miniature home page for the search placement choice: the title bar, an
+/// optional search field under it, a few list rows, and the tab pill at the
+/// bottom — with the search circle beside the pill when search lives there.
+/// Upstream's SearchPlacementPreview (settings/custom), sizes in its dp.
+private struct SearchPlacementPreview: View {
+    @ObservedObject private var settings = SettingsStore.shared
+    let atTop: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            let contentW = geo.size.width - 20
+            ZStack(alignment: .bottom) {
+                OolongTheme.background
+                VStack(alignment: .leading, spacing: 8) {
+                    Capsule()
+                        .fill(Color.primary)
+                        .frame(width: contentW * 0.4, height: 7)
+                    if atTop {
+                        HStack {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 9))
+                                .foregroundStyle(Color.primary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 5)
+                        .frame(height: 16)
+                        .background(OolongTheme.card, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    }
+                    ForEach(0..<(atTop ? 6 : 7), id: \.self) { _ in
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(OolongTheme.inset)
+                                .frame(width: 10, height: 10)
+                            Capsule()
+                                .fill(OolongTheme.secondaryText)
+                                .frame(width: contentW * 0.55, height: 4)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 14)
+                HStack(spacing: 5) {
+                    HStack(spacing: 0) {
+                        Spacer()
+                        ForEach(0..<4, id: \.self) { i in
+                            Circle()
+                                .fill(i == 0 ? OolongTheme.emphasis : OolongTheme.secondaryText)
+                                .frame(width: 5, height: 5)
+                            if i < 3 { Spacer() }
+                        }
+                        Spacer()
+                    }
+                    .frame(width: atTop ? 92 : 76, height: 20)
+                    .background(OolongTheme.card, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    if !atTop {
+                        ZStack {
+                            Circle()
+                                .fill(OolongTheme.card)
+                                .frame(width: 20, height: 20)
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.primary)
+                        }
+                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+            }
+        }
     }
 }
 

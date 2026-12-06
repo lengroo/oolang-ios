@@ -127,6 +127,8 @@ extension PbDecode {
         var contents: [RichContent] = []
         var replyNum = 0
         var agreeNum = 0
+        var media: [RichContent] = []
+        var hasAgree = false
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): forumId = Int64(reader.readUInt64())
@@ -139,13 +141,25 @@ extension PbDecode {
             case (8, .lengthDelimited): contents.append(userPostContent(reader.readBytes()))
             case (17, .varint): replyNum = Int(reader.readUInt32())
             case (37, .varint): agreeNum = Int(reader.readInt32())
+            // PostInfoList.media 16: the thread's pictures, decoded the same way
+            // the thread list decodes ThreadInfo.media 22. Agree 40 carries the
+            // like state (agreeNum 1, hasAgree 2); the count itself comes from
+            // field 37 above.
+            case (16, .lengthDelimited): media.append(PbDecode.media(reader.readBytes()))
+            case (40, .lengthDelimited):
+                var agree = ProtoReader(reader.readBytes())
+                while let atag = agree.nextTag() {
+                    if atag.field == 2, atag.wire == .varint { hasAgree = agree.readUInt32() != 0 }
+                    else { agree.skip(atag.wire) }
+                }
             default: reader.skip(tag.wire)
             }
         }
         return UserPostItem(
             forumId: forumId, threadId: threadId, postId: postId, isThread: isThread,
             createTime: createTime, forumName: forumName, title: title,
-            contents: contents, replyNum: replyNum, agreeNum: agreeNum
+            contents: contents, replyNum: replyNum, agreeNum: agreeNum,
+            media: media, hasAgree: hasAgree
         )
     }
 
@@ -441,16 +455,18 @@ extension PbDecode {
                                 var text = ""
                                 var reasonId = 0
                                 var extra = ""
+                                var schema = ""
                                 while let reasonField = reason.nextTag() {
                                     switch (reasonField.field, reasonField.wire) {
                                     case (1, .lengthDelimited): text = reason.readString()
                                     case (2, .varint): reasonId = Int(reason.readUInt32())
                                     case (3, .lengthDelimited): extra = reason.readString()
+                                    case (4, .lengthDelimited): schema = reason.readString()
                                     default: reason.skip(reasonField.wire)
                                     }
                                 }
                                 if reasonId != 0 {
-                                    reasons.append(DislikeOption(id: reasonId, reason: text, extra: extra))
+                                    reasons.append(DislikeOption(id: reasonId, reason: text, extra: extra, schema: schema))
                                 }
                             default: personalized.skip(field.wire)
                             }

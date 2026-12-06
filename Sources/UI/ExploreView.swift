@@ -123,7 +123,6 @@ struct ExploreView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
-            .tabSwipe()
             .refreshable { await reload(showRefreshToast: true) }
             // The first open always loads: the refresh setting only decides whether
             // coming back to this tab reloads it, never whether it loads at all.
@@ -160,6 +159,12 @@ struct ExploreView: View {
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
             }
         }
+        // The swipe lives on the stack, not on the list: a gesture
+        // on the list is starved by the scroll view, which delays
+        // touches to its content until it decides the touch is not
+        // a vertical scroll — the page then sits still and jumps to
+        // catch up instead of following the finger.
+        .tabSwipe()
         .appFontSize()
     }
 
@@ -314,7 +319,8 @@ struct ExploreView: View {
                     Task { await dislike(thread, reasonId: option.id, extra: option.extra) }
                 },
                 onBlockForum: { Task { await dislike(thread, reasonId: 7, extra: "fid") } },
-                showDislike: tab == .recommend
+                showDislike: tab == .recommend,
+                onKeywordAdded: { keyword in showToast("已屏蔽关键词：\(keyword)") }
             )
             }
         }
@@ -469,11 +475,16 @@ struct ExploreRow: View {
     var onDislikeOption: ((DislikeOption) -> Void)?
     var onBlockForum: (() -> Void)?
     var showDislike: Bool = false
+    /// Called with the keyword the user added from the row menu's 关键词… sheet.
+    var onKeywordAdded: ((String) -> Void)? = nil
 
     // Observes the theme: the accent tokens read SettingsStore, and a row
     // that does not observe it keeps the old accent after a theme switch
     // until something else re-renders it.
     @ObservedObject private var settings = SettingsStore.shared
+
+    /// Whether the keyword sheet from the row menu is open.
+    @State private var showKeywordSheet = false
 
     /// The like count as shown: the server's number, moved by one when this row's
     /// like button flipped the state away from what the server said.
@@ -503,30 +514,20 @@ struct ExploreRow: View {
                 }
                 Spacer()
                 Menu {
-                    Button {
-                        onCollect?()
-                    } label: {
-                        Label("收藏", systemImage: "bookmark")
-                    }
-                    ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                    }
-                    Button {
-                        onShare?()
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
-                    if showDislike {
-                        Divider()
-                        if !thread.dislikeOptions.isEmpty {
-                            ForEach(thread.dislikeOptions, id: \.id) { option in
-                                Button(option.reason) { onDislikeOption?(option) }
-                            }
-                        } else {
-                            Button("不感兴趣") { onDislike?() }
-                            Button("屏蔽这个吧") { onBlockForum?() }
-                        }
-                    }
+                    // The same menu the long-press shows, so the two never drift
+                    // apart. This also fixes a gap in the old menu: a report
+                    // option used to be sent to the server as a dislike instead
+                    // of opening its page.
+                    ThreadRowMenuContent(
+                        thread: thread,
+                        showDislike: showDislike,
+                        onCollect: onCollect,
+                        onCopyLink: onShare,
+                        onDislikeOption: onDislikeOption,
+                        onDislikeFallback: onDislike,
+                        onBlockForum: onBlockForum,
+                        onAskKeywords: { showKeywordSheet = true }
+                    )
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
@@ -601,5 +602,22 @@ struct ExploreRow: View {
             .padding(.top, 2)
         }
         .padding(.vertical, 8)
+        // The long-press menu, the same items as the ⋮ button: the row
+        // itself is the List row, so .contextMenu lands on this row.
+        .contextMenu {
+            ThreadRowMenuContent(
+                thread: thread,
+                showDislike: showDislike,
+                onCollect: onCollect,
+                onCopyLink: onShare,
+                onDislikeOption: onDislikeOption,
+                onDislikeFallback: onDislike,
+                onBlockForum: onBlockForum,
+                onAskKeywords: { showKeywordSheet = true }
+            )
+        }
+        .sheet(isPresented: $showKeywordSheet) {
+            KeywordBlockSheet(initialText: thread.title, onAdded: onKeywordAdded)
+        }
     }
 }

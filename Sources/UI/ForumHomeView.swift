@@ -102,7 +102,6 @@ struct ForumHomeView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
-            .tabSwipe()
             .navigationTitle("首页")
             // The floating bar only shows on a tab page: report how deep
             // this tab's stack is, so RootView can slide the bar away.
@@ -117,26 +116,42 @@ struct ForumHomeView: View {
                 }
             }
             .toolbar {
+                // Upstream's GlassTopBar puts its actions in one glass
+                // capsule (actionsInCapsule = true): the sign button and
+                // the layout toggle share a pill at the top right.
                 ToolbarItem(placement: .topBarTrailing) {
-                    if signing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button {
-                            Task { await signFollowed() }
-                        } label: {
-                            Image(systemName: "checkmark.seal")
+                    HStack(spacing: 0) {
+                        if signing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 40, height: 40)
+                        } else {
+                            Button {
+                                Task { await signFollowed() }
+                            } label: {
+                                Image(systemName: "checkmark.seal")
+                                    .font(.system(size: 20))
+                                    .frame(width: 40, height: 40)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("一键签到")
+                            .disabled(!account.isSignedIn || followed.isEmpty)
                         }
-                        .accessibilityLabel("一键签到")
-                        .disabled(!account.isSignedIn || followed.isEmpty)
+                        Button {
+                            settings.followedGridColumns = settings.followedGridColumns == 2 ? 1 : 2
+                        } label: {
+                            Image(systemName: settings.followedGridColumns == 2 ? "list.bullet" : "rectangle.grid.2x2")
+                                .font(.system(size: 20))
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(settings.followedGridColumns == 2 ? "单列显示" : "双列显示")
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        settings.followedGridColumns = settings.followedGridColumns == 2 ? 1 : 2
-                    } label: {
-                        Image(systemName: settings.followedGridColumns == 2 ? "list.bullet" : "rectangle.grid.2x2")
-                    }
-                    .accessibilityLabel(settings.followedGridColumns == 2 ? "单列显示" : "双列显示")
+                    .foregroundStyle(Color.primary)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.15), lineWidth: 1))
                 }
             }
             .sheet(isPresented: $showLogin) {
@@ -238,6 +253,12 @@ struct ForumHomeView: View {
                 if value.isEmpty { refreshRecents() }
             }
         }
+        // The swipe lives on the stack, not on the list: a gesture
+        // on the list is starved by the scroll view, which delays
+        // touches to its content until it decides the touch is not
+        // a vertical scroll — the page then sits still and jumps to
+        // catch up instead of following the finger.
+        .tabSwipe()
         .appFontSize()
     }
 
@@ -423,18 +444,16 @@ struct ForumHomeView: View {
                     spacing: 12
                 ) {
                     ForEach(visibleRecents, id: \.name) { recent in
-                        Button {
-                            open(recent.name, avatar: recent.avatar)
-                        } label: {
-                            VStack(spacing: 6) {
-                                AvatarView(url: recent.avatarURL, name: recent.name, size: 56, ring: true, roundedRect: true)
-                                Text(recent.name)
-                                    .font(.system(size: 12))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: 64)
-                            }
+                        VStack(spacing: 6) {
+                            AvatarView(url: recent.avatarURL, name: recent.name, size: 56, ring: true, roundedRect: true)
+                            Text(recent.name)
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                                .frame(maxWidth: 64)
                         }
-                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
+                        .accessibilityAddTraits(.isButton)
+                        .onTapGesture { open(recent.name, avatar: recent.avatar) }
                         .onLongPressGesture { contextRecent = recent }
                     }
                 }
@@ -625,6 +644,10 @@ struct FollowedForumGridCell: View {
     /// The cell only remembers which forum was long-pressed; the menu itself
     /// lives on the home view, because a context menu on a grid cell inside a
     /// List row resolves to the row's single shared menu (the first cell's).
+    /// A Button plus onLongPressGesture does not fire the long press at all
+    /// inside a List, so the cell is a plain view with a tap gesture and a
+    /// long-press gesture instead (the two never both fire: the long press
+    /// wins once it recognises, the tap wins on a quick touch-up).
     let onLongPress: () -> Void
 
     // Observes the theme: the accent tokens read SettingsStore, and a row
@@ -633,39 +656,39 @@ struct FollowedForumGridCell: View {
     @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 10) {
-                AvatarView(url: forum.avatarURL, name: forum.name, size: 40, ring: true, roundedRect: true)
-                if pinned {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(OolongTheme.secondaryText)
-                }
-                // The name takes all the space left by the avatar and the
-                // level badge, so it shows as much of the name as fits
-                // (truncating with an ellipsis) instead of being squeezed
-                // to a single character by the Spacer + fixed badge.
-                Text(forum.name)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if forum.isSigned {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(OolongTheme.emphasis)
-                } else if forum.level > 0 {
-                    Text("Lv.\(forum.level)")
-                        .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 8)
-                        .frame(height: 20)
-                        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                }
+        HStack(spacing: 10) {
+            AvatarView(url: forum.avatarURL, name: forum.name, size: 40, ring: true, roundedRect: true)
+            if pinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(OolongTheme.secondaryText)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+            // The name takes all the space left by the avatar and the
+            // level badge, so it shows as much of the name as fits
+            // (truncating with an ellipsis) instead of being squeezed
+            // to a single character by the Spacer + fixed badge.
+            Text(forum.name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if forum.isSigned {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(OolongTheme.emphasis)
+            } else if forum.level > 0 {
+                Text("Lv.\(forum.level)")
+                    .font(.system(size: 11, weight: .bold))
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(.isButton)
+        .onTapGesture { onOpen() }
         .onLongPressGesture { onLongPress() }
     }
 }

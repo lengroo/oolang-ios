@@ -18,6 +18,15 @@ enum PbDecode {
         var threadNum = 0
         var myLikeNum = 0
         var intro = ""
+        var sex = 0
+        var tbAge = ""
+        var tiebaUid = ""
+        var ipLocation = ""
+        var agreeCount = 0
+        var birthdayTime: Int64 = 0
+        var birthdayShown = false
+        var bazhuTitle = ""
+        var godField = ""
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (2, .varint): id = reader.readInt64()
@@ -34,11 +43,66 @@ enum PbDecode {
             case (34, .lengthDelimited): intro = reader.readString()
             case (37, .varint): postNum = Int(reader.readInt32())
             case (87, .varint): threadNum = Int(reader.readInt32())
+            // User.proto: sex 32, tb_age 38, birthday_info 96, new_god_data 101,
+            // bazhu_grade 105, total_agree_num 118, tieba_uid 120, ip_address 127.
+            // has_concerned 35 is not stored: the profile response's tainfo
+            // already carries the follow state as isFriend.
+            case (32, .varint): sex = Int(reader.readInt32())
+            case (38, .lengthDelimited): tbAge = reader.readString()
+            case (96, .lengthDelimited):
+                let info = birthdayInfo(reader.readBytes())
+                birthdayTime = info.time
+                birthdayShown = info.shown
+            case (101, .lengthDelimited): godField = PbDecode.godField(reader.readBytes())
+            case (105, .lengthDelimited): bazhuTitle = bazhuDesc(reader.readBytes())
+            case (118, .varint): agreeCount = Int(reader.readUInt32())
+            case (120, .lengthDelimited): tiebaUid = reader.readString()
+            case (127, .lengthDelimited): ipLocation = reader.readString()
             default: reader.skip(tag.wire)
             }
         }
         if id == 0 && name.isEmpty { return nil }
-        return TiebaUser(id: id, name: name, nameShow: nameShow, portrait: portrait, level: level, concernNum: concernNum, fansNum: fansNum, postNum: postNum, threadNum: threadNum, myLikeNum: myLikeNum, intro: intro)
+        return TiebaUser(id: id, name: name, nameShow: nameShow, portrait: portrait, level: level, concernNum: concernNum, fansNum: fansNum, postNum: postNum, threadNum: threadNum, myLikeNum: myLikeNum, intro: intro, sex: sex, tbAge: tbAge, tiebaUid: tiebaUid, ipLocation: ipLocation, agreeCount: agreeCount, birthdayTime: birthdayTime, birthdayShown: birthdayShown, bazhuTitle: bazhuTitle, godField: godField)
+    }
+
+    /// tieba.BirthdayInfo: birthday_time 1, birthday_show_status 2.
+    static func birthdayInfo(_ bytes: [UInt8]) -> (time: Int64, shown: Bool) {
+        var reader = ProtoReader(bytes)
+        var time: Int64 = 0
+        var shown = false
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): time = reader.readInt64()
+            case (2, .varint): shown = reader.readUInt32() != 0
+            default: reader.skip(tag.wire)
+            }
+        }
+        return (time, shown)
+    }
+
+    /// tieba.BazhuSign: desc 1.
+    static func bazhuDesc(_ bytes: [UInt8]) -> String {
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            if tag.field == 1, tag.wire == .lengthDelimited { return reader.readString() }
+            reader.skip(tag.wire)
+        }
+        return ""
+    }
+
+    /// tieba.NewGodInfo: status 1, field_name 3. Only a set status carries a name.
+    static func godField(_ bytes: [UInt8]) -> String {
+        var reader = ProtoReader(bytes)
+        var status = 0
+        var name = ""
+        while let tag = reader.nextTag() {
+            switch (tag.field, tag.wire) {
+            case (1, .varint): status = Int(reader.readInt32())
+            case (3, .lengthDelimited): name = reader.readString()
+            default: reader.skip(tag.wire)
+            }
+        }
+        return status != 0 ? name : ""
     }
 
     // MARK: - Content

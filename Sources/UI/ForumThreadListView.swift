@@ -11,6 +11,8 @@ struct ForumThreadListView: View {
     @State private var hasMore = true
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var toast: String?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var sortType = 0
     /// Whether the sort order has been taken from the forum's own pick (or the global
     /// default) yet, so the first page already comes in the picked order.
@@ -161,6 +163,20 @@ struct ForumThreadListView: View {
                             .listRowBackground(Color.clear)
                             .transition(.opacity)
                         }
+                    }
+
+                    if let toast {
+                        Section {
+                            Text(toast)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(OolongTheme.emphasis)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(OolongTheme.emphasisSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
 
                     Section {
@@ -422,6 +438,58 @@ struct ForumThreadListView: View {
         Task { await reload() }
     }
 
+    /// Collects the thread from the long-press menu. Liking and collecting both need
+    /// the thread's first floor, which the list does not always send; without it the
+    /// thread opens, where the first floor is known. (ExploreView.collect.)
+    private func collect(_ thread: ThreadSummary) async {
+        guard account.isSignedIn else { rowActions.showLogin = true; return }
+        guard thread.firstPostId != 0 else {
+            rowActions.selectedThread = thread
+            return
+        }
+        do {
+            try await FormAPI.shared.addStore(threadId: thread.id, postId: thread.firstPostId)
+            showToast("已收藏")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Tells the server this thread is not wanted, and hides it here too — the thread itself
+    /// for 不感兴趣, the whole forum for 屏蔽这个吧. (ExploreView.dislike.)
+    private func dislike(_ thread: ThreadSummary, reasonId: Int, extra: String) async {
+        guard account.isSignedIn else { rowActions.showLogin = true; return }
+        let clickTime = Int64(Date().timeIntervalSince1970 * 1000)
+        do {
+            try await FormAPI.shared.submitDislike(
+                threadId: thread.id, forumId: thread.forumId,
+                reasonIds: [reasonId], extras: [extra], clickTime: clickTime
+            )
+            if reasonId == 7 {
+                threads.removeAll { $0.forumId == thread.forumId }
+                showToast("已屏蔽这个吧")
+            } else {
+                threads.removeAll { $0.id == thread.id }
+                showToast("已减少此类推荐")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Shows a short note above the list, then clears it, so it never sits there.
+    /// Four seconds, not two: a two-second note can vanish before a VoiceOver user
+    /// finishes hearing it. While VoiceOver is running the note stays until the
+    /// next one or a navigation, so it can always be re-read. (ExploreView.showToast.)
+    private func showToast(_ text: String) {
+        toast = text
+        guard !voiceOverEnabled else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if toast == text { toast = nil }
+        }
+    }
+
     /// Follows or unfollows the forum this list shows, then keeps the header in step.
     /// One tap on 关注 follows and then signs in, the way upstream's button does;
     /// unfollowing goes through the ⋮ menu's confirmation, not through this.
@@ -534,7 +602,18 @@ struct ForumThreadListView: View {
                         }
                     }
                 },
-                onOpenThread: { rowActions.selectedThread = thread }
+                onOpenThread: { rowActions.selectedThread = thread },
+                onCollect: { Task { await collect(thread) } },
+                onCopyLink: {
+                    UIPasteboard.general.string = "https://tieba.baidu.com/p/\(thread.id)"
+                    showToast("链接已复制")
+                },
+                onDislikeOption: { option in
+                    Task { await dislike(thread, reasonId: option.id, extra: option.extra) }
+                },
+                onDislikeFallback: { Task { await dislike(thread, reasonId: 1, extra: "") } },
+                onBlockForum: { Task { await dislike(thread, reasonId: 7, extra: "fid") } },
+                onKeywordAdded: { keyword in showToast("已屏蔽关键词：\(keyword)") }
             )
             }
         }
@@ -784,6 +863,15 @@ struct ThreadRowView: View {
     var isLiked: Bool = false
     var onAgree: (() -> Void)?
     var onOpenThread: (() -> Void)?
+    /// The long-press menu's actions, all optional: a list that cannot do one
+    /// leaves it out, so the menu never shows a dead item.
+    var onCollect: (() -> Void)? = nil
+    var onUnstore: (() -> Void)? = nil
+    var onCopyLink: (() -> Void)? = nil
+    var onDislikeOption: ((DislikeOption) -> Void)? = nil
+    var onDislikeFallback: (() -> Void)? = nil
+    var onBlockForum: (() -> Void)? = nil
+    var onKeywordAdded: ((String) -> Void)? = nil
 
     /// The like count as shown: the server's number, moved by one when this row's
     /// like button flipped the state away from what the server said.
@@ -797,6 +885,9 @@ struct ThreadRowView: View {
     // that does not observe it keeps the old accent after a theme switch
     // until something else re-renders it.
     @ObservedObject private var settings = SettingsStore.shared
+
+    /// Whether the keyword sheet from the long-press menu is open.
+    @State private var showKeywordSheet = false
 
     /// The row's actions, without the spacer: at accessibility text sizes the row
     /// stacks them vertically instead of truncating or crowding them on one line.
@@ -922,5 +1013,23 @@ struct ThreadRowView: View {
             }
         }
         .padding(.vertical, OolongTheme.rowPadding)
+        // The long-press menu, the way upstream's thread menu does it: the
+        // row itself is the List row, so .contextMenu lands on this row, not
+        // on a shared menu the way a grid cell's would.
+        .contextMenu {
+            ThreadRowMenuContent(
+                thread: thread,
+                onCollect: onCollect,
+                onUnstore: onUnstore,
+                onCopyLink: onCopyLink,
+                onDislikeOption: onDislikeOption,
+                onDislikeFallback: onDislikeFallback,
+                onBlockForum: onBlockForum,
+                onAskKeywords: { showKeywordSheet = true }
+            )
+        }
+        .sheet(isPresented: $showKeywordSheet) {
+            KeywordBlockSheet(initialText: thread.title, onAdded: onKeywordAdded)
+        }
     }
 }

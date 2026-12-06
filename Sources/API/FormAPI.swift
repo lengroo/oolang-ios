@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Every form-stack endpoint the Android app uses, ported one method at a time from the
 /// corresponding RemoteDataSource: the same parameters, the same sign/sig choice, the same
@@ -350,6 +351,34 @@ final class FormAPI {
         return FollowListPage(json: data, fans: true)
     }
 
+    // MARK: - 关注的吧 c/f/forum/like (form, JSON)
+
+    /// One page (from 1) of the forums [uid] follows, with slogans: the form
+    /// version of the endpoint, the one upstream reads. The protobuf version
+    /// has no slogan field, so the profile's 关注吧 tab uses this.
+    func likedForums(uid: Int64, page: Int) async throws -> LikedForumsPage {
+        // Upstream sends the viewer's uid and, for another user's page,
+        // friend_uid plus is_guest. Logged out there is no viewer uid, so the
+        // call is just the target with is_guest.
+        var business: [(String, String)] = [
+            ("page_no", String(page)),
+            ("page_size", "50"),
+        ]
+        let viewerUid = (try? requireSession())?.uidValue ?? 0
+        if viewerUid != 0 {
+            business.append(("uid", String(viewerUid)))
+            if viewerUid != uid {
+                business.append(("friend_uid", String(uid)))
+                business.append(("is_guest", "1"))
+            }
+        } else {
+            business.append(("friend_uid", String(uid)))
+            business.append(("is_guest", "1"))
+        }
+        let data = try await client.postForm(.form, path: "c/f/forum/like", params: business)
+        return LikedForumsPage(json: data)
+    }
+
     // MARK: - 黑名单 c/u/user/getUserBlackInfo, c/c/user/setUserBlack
 
     func blackInfo(targetUid: Int64) async throws -> BlackInfo {
@@ -379,6 +408,29 @@ final class FormAPI {
             ("need_keep_nickname_flag", "0"),
         ]
         _ = try await client.postForm(.form, path: "c/c/profile/modify", params: business)
+    }
+
+    // MARK: - 换头像 c/c/img/portrait
+
+    /// Uploads [image] as the account's new portrait, the way upstream's
+    /// uploadPortrait does: one multipart shot, the signed common params plus
+    /// the picture as field "pic", POST c/c/img/portrait. Returns the server's
+    /// in-review message when it answers 300003 (the portrait is being
+    /// reviewed), nil when the portrait is live at once.
+    func uploadPortrait(image: UIImage) async throws -> String? {
+        guard let bytes = image.jpegData(compressionQuality: 0.9) else {
+            throw TiebaClientError.unreadable("图片读取失败")
+        }
+        do {
+            _ = try await client.postMultipart(
+                .form, path: "c/c/img/portrait",
+                fields: client.params.form(.form),
+                fileField: "pic", file: [UInt8](bytes)
+            )
+            return nil
+        } catch let error as TiebaServerError where error.code == 300003 {
+            return error.message.isEmpty ? "头像审核中" : error.message
+        }
     }
 
     // MARK: - 吧务 c/c/bawu/delpost, c/c/bawu/delthread, c/f/ueg/checkjubao

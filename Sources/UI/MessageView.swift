@@ -136,7 +136,6 @@ struct MessageView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
-            .tabSwipe()
             .onAppear { selected = mode }
             .task { await reload() }
             // The floating bar only shows on a tab page: report how deep
@@ -151,6 +150,12 @@ struct MessageView: View {
                 }
             }
         }
+        // The swipe lives on the stack, not on the list: a gesture
+        // on the list is starved by the scroll view, which delays
+        // touches to its content until it decides the touch is not
+        // a vertical scroll — the page then sits still and jumps to
+        // catch up instead of following the finger.
+        .tabSwipe()
         .appFontSize()
     }
 

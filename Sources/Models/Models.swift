@@ -19,6 +19,26 @@ struct TiebaUser: Identifiable, Hashable {
     /// The user's signature, from User.intro 34. Empty when the response did not
     /// send it.
     var intro: String = ""
+    /// The sex, from User.sex 32: 1 male, 2 female, anything else unset.
+    var sex: Int = 0
+    /// The account age as the server words it, from User.tb_age 38: the facts
+    /// row shows "吧龄 \(tbAge) 年", so this holds only the number ("6.9").
+    var tbAge: String = ""
+    /// The Tieba id, from User.tieba_uid 120: the number the facts row shows
+    /// after "ID:". Empty when the response did not send it.
+    var tiebaUid: String = ""
+    /// The IP location, from User.ip_address 127 ("山东"). Empty when absent.
+    var ipLocation: String = ""
+    /// Total likes received, from User.total_agree_num 118: the 获赞 count.
+    var agreeCount: Int = 0
+    /// The birthday the edit page round-trips, from User.birthday_info 96:
+    /// birthday_time 1 (Unix seconds, 0 unset) and birthday_show_status 2.
+    var birthdayTime: Int64 = 0
+    var birthdayShown: Bool = false
+    /// The verified badges, when the server sends them: bazhu_grade.desc 105
+    /// and new_god_data.field_name 101 (only when its status is not 0).
+    var bazhuTitle: String = ""
+    var godField: String = ""
 
     /// The signature as shown: upstream treats its own default line
     /// ("签名是一种态度，我想我可以更酷") as no signature at all.
@@ -46,6 +66,17 @@ struct TiebaUser: Identifiable, Hashable {
     }
 
     var portraitURL: URL? { TiebaUser.portraitURL(portrait) }
+
+    /// The large avatar, upstream's StringUtil.getBigAvatarUrl: the same
+    /// portrait on the /sys/portraith/item/ path, for the 80pt header avatar.
+    /// The host answers the path over https (verified with curl, 2026-12-06).
+    var portraitBigURL: URL? { TiebaUser.portraitBigURL(portrait) }
+
+    static func portraitBigURL(_ portrait: String) -> URL? {
+        if portrait.isEmpty { return nil }
+        if portrait.hasPrefix("http") { return URL(string: portrait) }
+        return URL(string: "https://himg.bdimg.com/sys/portraith/item/" + portrait)
+    }
 }
 
 /// One run of a rich text block, from tieba.PbContent.
@@ -90,6 +121,9 @@ struct ForumSummary: Identifiable, Hashable {
     /// sends both and one-click sign-in needs them.
     var level: Int = 0
     var isSigned: Bool = false
+    /// The forum's slogan, from the liked-forums JSON entry: the second line of
+    /// the 关注吧 row. Empty when the server did not send one.
+    var slogan: String = ""
 
     var avatarURL: URL? { avatar.isEmpty ? nil : URL(string: avatar) }
 }
@@ -197,11 +231,13 @@ struct PollOption: Identifiable, Hashable {
 }
 
 /// One reason the recommendation offers for not wanting a thread, from DislikeReason:
-/// the text 1, the id 2, the extra payload 3.
+/// the text 1, the id 2, the extra payload 3, the schema 4. A non-empty schema is
+/// where the option leads instead of disliking, such as a report page.
 struct DislikeOption: Hashable {
     let id: Int
     let reason: String
     let extra: String
+    var schema: String = ""
 }
 
 /// One reply in a thread, from tieba.Post.
@@ -299,6 +335,13 @@ struct UserPostItem: Identifiable {
     let contents: [RichContent]
     let replyNum: Int
     let agreeNum: Int
+    /// The thread's pictures, from PostInfoList.media 16: the 帖子 tab's grid
+    /// shows these, the way upstream's feed card shows the thread's medias.
+    /// Empty for replies and for threads the server sent no media for.
+    var media: [RichContent] = []
+    /// Whether this account already liked the thread, from PostInfoList.agree 40
+    /// (Agree.hasAgree 2): the like button's base state.
+    var hasAgree: Bool = false
 
     var id: Int64 { postId != 0 ? postId : threadId }
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }

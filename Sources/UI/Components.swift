@@ -412,9 +412,11 @@ struct CapsuleTabRow<T: Hashable>: View {
 }
 
 /// Swipe left/right on a tab's root page to move to the next/previous tab.
-/// It is attached to the tab's own root list, not to the tab bar: a pushed
-/// detail covers the root, so a swipe there stays the system's back gesture
-/// and never changes tabs mid-thread. The gesture runs alongside the list's
+/// It lives on the tab's NavigationStack, not on its list: a gesture on
+/// the list is starved by the scroll view, which delays touches to its
+/// content until it decides the touch is not a vertical scroll. On the
+/// stack the gesture sees the touch at once, and the depth gate below keeps
+/// pushed pages on the system's back gesture. It runs alongside the list's
 /// scroll, so vertical scrolling is untouched; only a clearly horizontal,
 /// far-enough swipe moves.
 struct TabSwipeModifier: ViewModifier {
@@ -432,8 +434,14 @@ struct TabSwipeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(
-            DragGesture(minimumDistance: 10)
+            DragGesture(minimumDistance: 0)
                 .onChanged { value in
+                    // Only the tab's root page swipes: the gesture lives on
+                    // the stack, so it also sees pushed pages, where it must
+                    // stay out of the way of the system's back gesture. The
+                    // depth rule is the same one that hides the floating bar.
+                    guard (router.tabDepths[router.selectedTab] ?? 0) == 0,
+                          router.openPushes.isEmpty else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
                     // Only a clearly horizontal drag moves the tabs; a

@@ -70,6 +70,16 @@ struct RootView: View {
         return CGFloat(place - current) * width + router.dragOffset
     }
 
+    /// The selection indicator's fractional place in the tab order — the
+    /// selected tab's place, shifted by the in-progress swipe. Upstream's
+    /// FloatingNavBar drives the same value from its lens: it glides to the
+    /// new tab on a spring and follows the finger while the pages are
+    /// swiped, then springs to the tab they settle on.
+    private var indicatorPlace: CGFloat {
+        let place = CGFloat(tabs.firstIndex(where: { $0.index == tab }) ?? 0)
+        return place - router.dragOffset / UIScreen.main.bounds.width
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             // The four tabs, kept alive once visited. A TabView is deliberately
@@ -116,8 +126,8 @@ struct RootView: View {
 
             // Nagram-iOS style (NextAlone/Nagram-iOS, from its look — its UIKit
             // code cannot be dropped into this SwiftUI app): a glass pill with a
-            // thin border, the selected tab in the emphasis colour with no bubble behind
-            // it, and a matching glass search circle.
+            // thin border, a sliding selection indicator behind the active tab,
+            // and a matching glass search circle.
             HStack(spacing: 8) {
                 HStack(spacing: 2) {
                     ForEach(tabs, id: \.index) { item in
@@ -125,6 +135,26 @@ struct RootView: View {
                     }
                 }
                 .padding(4)
+                .background {
+                    // Upstream's FloatingNavBar selection indicator: a 12%
+                    // emphasis capsule behind the selected tab. It glides
+                    // between tabs on the snap spring and follows the finger
+                    // while the pages are swiped (indicatorPlace is the lens
+                    // value); the pill's own layout never animates, only this
+                    // capsule moves. Clamped to the end tabs so it never pokes
+                    // out of the pill when a swipe resists past an end.
+                    GeometryReader { geo in
+                        let width = geo.size.width
+                        let count = CGFloat(max(tabs.count, 1))
+                        let buttonWidth = (width - 8 - 2 * (count - 1)) / count
+                        let place = min(max(indicatorPlace, 0), count - 1)
+                        Capsule()
+                            .fill(OolongTheme.emphasis.opacity(0.12))
+                            .frame(width: buttonWidth, height: 56)
+                            .offset(x: 4 + place * (buttonWidth + 2), y: 4)
+                            .animation(OolongMotion.snap, value: tab)
+                    }
+                }
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 100, style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 1))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
@@ -191,7 +221,11 @@ struct RootView: View {
     /// One tab in the floating pill. Tapping the tab that is already selected
     /// reloads its feed, the way upstream's does.
     private func tabButton(_ item: (index: Int, label: String, systemImage: String)) -> some View {
-        let active = tab == item.index
+        // The colour follows the indicator, not the committed tab: while a
+        // swipe is in progress the tab under the indicator lights up, the
+        // way upstream's highlighted item does (lens.value.roundToInt()).
+        let place = tabs.firstIndex(where: { $0.index == item.index }) ?? 0
+        let active = Int(indicatorPlace.rounded()) == place
         return Button {
             if tab == item.index {
                 router.reselectedTab = item.index

@@ -49,7 +49,17 @@ struct ThreadStoreView: View {
                                 }
                             }
                         },
-                        onOpenThread: { rowActions.selectedThread = thread }
+                        onOpenThread: { rowActions.selectedThread = thread },
+                        onUnstore: {
+                            Task {
+                                do {
+                                    try await FormAPI.shared.removeStore(threadId: thread.id, forumId: thread.forumId)
+                                    threads.removeAll { $0.id == thread.id }
+                                } catch {
+                                    errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
                     )
                 }
                 .task {

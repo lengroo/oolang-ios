@@ -10,7 +10,7 @@ struct MeView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var router = Router.shared
     @State private var showLogin = false
-    @State private var showThemePicker = false
+    @State private var showThemeSelection = false
     @State private var showProfile = false
     @State private var showFollows = false
     @State private var followsFans = false
@@ -65,7 +65,6 @@ struct MeView: View {
                 .padding(16)
             }
             .background(OolongTheme.background)
-            .tabSwipe()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -90,35 +89,10 @@ struct MeView: View {
             .sheet(isPresented: $showLogin) {
                 WebLoginView().environmentObject(account)
             }
-            .sheet(isPresented: $showThemePicker) {
-                NavigationStack {
-                    List {
-                        ForEach(AccentChoice.allCases) { choice in
-                            Button {
-                                settings.accentName = choice.rawValue
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Circle()
-                                        .fill(choice.color)
-                                        .frame(width: 24, height: 24)
-                                    Text(choice.rawValue)
-                                    Spacer()
-                                    if settings.accentName == choice.rawValue {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(OolongTheme.emphasis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .navigationTitle("主题选择")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { showThemePicker = false }
-                        }
-                    }
-                }
+            // Tapping 主题选择 goes straight to the theme page itself,
+            // not the 外观 list — the preview cards and accent grid live there.
+            .navigationDestination(isPresented: $showThemeSelection) {
+                ThemeSelectionView()
             }
             .navigationDestination(isPresented: $showProfile) {
                 UserProfileView(uid: account.session?.uidValue ?? 0)
@@ -135,6 +109,12 @@ struct MeView: View {
             .onChange(of: path) { _ in router.tabDepths[3] = path.count }
             .onAppear { router.tabDepths[3] = path.count }
         }
+        // The swipe lives on the stack, not on the list: a gesture
+        // on the list is starved by the scroll view, which delays
+        // touches to its content until it decides the touch is not
+        // a vertical scroll — the page then sits still and jumps to
+        // catch up instead of following the finger.
+        .tabSwipe()
         .appFontSize()
     }
 
@@ -259,7 +239,7 @@ struct MeView: View {
                     LikedView()
                 }
                 menuButton(icon: "paintpalette", title: "主题选择", trailing: .themeName) {
-                    showThemePicker = true
+                    showThemeSelection = true
                 }
                 menuLink(icon: "questionmark.circle", title: "服务中心", trailing: .externalLink) {
                     TiebaWebView(url: URL(string: "https://tieba.baidu.com/mo/q/hybrid-main-service/uegServiceCenter")!)
