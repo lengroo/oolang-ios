@@ -756,10 +756,10 @@ enum PbDecode {
         let abstracts = components.flatMap { $0.abstractPieces }.compactMap { piece -> RichContent? in
             switch piece.type {
             case 1:
-                piece.text.isEmpty ? nil : RichContent(
+                return piece.text.isEmpty ? nil : RichContent(
                     type: 0, text: piece.text, link: "", src: "", bigSrc: "", width: 0, height: 0)
             case 3:
-                piece.emojiName.isEmpty ? nil : RichContent(
+                return piece.emojiName.isEmpty ? nil : RichContent(
                     type: 2, text: piece.emojiName, link: "", src: "", bigSrc: "", width: 0, height: 0)
             default: return nil
             }
@@ -836,10 +836,10 @@ enum PbDecode {
         let abstracts = abstractPieces.compactMap { piece -> RichContent? in
             switch piece.type {
             case 1:
-                piece.text.isEmpty ? nil : RichContent(
+                return piece.text.isEmpty ? nil : RichContent(
                     type: 0, text: piece.text, link: "", src: "", bigSrc: "", width: 0, height: 0)
             case 3:
-                piece.emojiName.isEmpty ? nil : RichContent(
+                return piece.emojiName.isEmpty ? nil : RichContent(
                     type: 2, text: piece.emojiName, link: "", src: "", bigSrc: "", width: 0, height: 0)
             default: return nil
             }
