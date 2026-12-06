@@ -36,6 +36,20 @@ jobs:
           count=$(ls Resources/Assets.xcassets/image_emoticon*.imageset/*.png | wc -l | tr -d ' ')
           echo "emoticon pngs: $count"
           test "$count" -eq 80 || { echo "::error::expected 80 emoticon pngs, got $count"; exit 1; }
+  - name: Restore app icon
+    run: |
+      # The app icon ships as one base64 file (the push tool only carries
+      # text files, so the PNG cannot live in the repo directly).
+      # Decode it into the asset catalog before XcodeGen runs.
+      # Older commits have no bundle: skip then, the repo's own PNG is used.
+      set -euo pipefail
+      if test -f Resources/AppIcon/icon-1024.png.b64; then
+        base64 -d -i Resources/AppIcon/icon-1024.png.b64 -o Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+        test -s Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png || { echo "::error::icon decode produced an empty file"; exit 1; }
+        echo "app icon restored from bundle"
+    else
+      echo "no icon bundle, keeping the repo icon"
+  fi
 
       - name: Show toolchain
         run: |
