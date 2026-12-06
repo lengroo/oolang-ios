@@ -61,11 +61,18 @@ struct RootView: View {
     /// selected tab, in pages, plus the in-progress swipe's translation. The
     /// selected tab sits at 0; its neighbours sit a page off-screen, so the
     /// content follows the finger while swiping, the way upstream's pager does.
+    /// The place is read from router.selectedTab, not the local tab state:
+    /// the swipe commit flips selectedTab and resets the offset in one
+    /// transaction, so the spring carries the pages straight from where the
+    /// finger left them. Reading the local tab instead made the commit first
+    /// spring the pages back toward the old tab (its offset still said old)
+    /// and then jump a full page when the local state caught up through
+    /// onChange — the twitch at the end of every swipe.
     private func tabOffset(_ index: Int) -> CGFloat {
         var order = [0, 1, 2, 3]
         if settings.hideExplore { order.removeAll { $0 == 1 } }
         let width = UIScreen.main.bounds.width
-        let current = order.firstIndex(of: tab) ?? 0
+        let current = order.firstIndex(of: router.selectedTab) ?? 0
         let place = order.firstIndex(of: index) ?? 0
         return CGFloat(place - current) * width + router.dragOffset
     }
@@ -76,7 +83,7 @@ struct RootView: View {
     /// new tab on a spring and follows the finger while the pages are
     /// swiped, then springs to the tab they settle on.
     private var indicatorPlace: CGFloat {
-        let place = CGFloat(tabs.firstIndex(where: { $0.index == tab }) ?? 0)
+        let place = CGFloat(tabs.firstIndex(where: { $0.index == router.selectedTab }) ?? 0)
         return place - router.dragOffset / UIScreen.main.bounds.width
     }
 
@@ -152,7 +159,7 @@ struct RootView: View {
                             .fill(OolongTheme.emphasis.opacity(0.12))
                             .frame(width: buttonWidth, height: 56)
                             .offset(x: 4 + place * (buttonWidth + 2), y: 4)
-                            .animation(OolongMotion.snap, value: tab)
+                            .animation(OolongMotion.snap, value: router.selectedTab)
                     }
                 }
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
@@ -205,16 +212,14 @@ struct RootView: View {
         .onChange(of: router.selectedTab) { value in
             if tab != value { tab = value }
         }
+        .onAppear {
+            // The neighbours are mounted from the start, not only when the
+            // tab changes: on a fresh launch the first swipe would otherwise
+            // build the incoming tab mid-gesture, which hitches it.
+            mountNeighbours(of: tab)
+        }
         .onChange(of: tab) { value in
-            mountedTabs.insert(value)
-            // Keep the neighbouring tabs mounted, the way a pager keeps the
-            // pages beside the one in view: the next swipe then has nothing
-            // to build, so it starts without a hitch.
-            let order = tabs.map { $0.index }
-            if let place = order.firstIndex(of: value) {
-                if place > 0 { mountedTabs.insert(order[place - 1]) }
-                if place + 1 < order.count { mountedTabs.insert(order[place + 1]) }
-            }
+            mountNeighbours(of: value)
         }
         .onChange(of: router.dragTarget) { value in
             if let value { mountedTabs.insert(value) }
@@ -223,6 +228,18 @@ struct RootView: View {
         // would point at a tab that no longer exists, so move back to 首页.
         .onChange(of: settings.hideExplore) { value in
             if value && tab == 1 { tab = 0 }
+        }
+    }
+
+    /// Keep a tab and its neighbours mounted, the way a pager keeps the
+    /// pages beside the one in view: the next swipe then has nothing to
+    /// build, so it starts without a hitch.
+    private func mountNeighbours(of value: Int) {
+        mountedTabs.insert(value)
+        let order = tabs.map { $0.index }
+        if let place = order.firstIndex(of: value) {
+            if place > 0 { mountedTabs.insert(order[place - 1]) }
+            if place + 1 < order.count { mountedTabs.insert(order[place + 1]) }
         }
     }
 
