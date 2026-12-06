@@ -85,13 +85,16 @@ final class EmoticonStore: ObservableObject {
 struct EmoticonText: View {
     let contents: [RichContent]
     var font: Font = .callout
+    /// Whether the text can be selected: on for the detail page, off in list
+    /// rows, where a selectable text would fight the row's tap.
+    var selectable: Bool = true
 
     @ObservedObject private var store = EmoticonStore.shared
 
     var body: some View {
         composed
             .font(font)
-            .textSelection(.enabled)
+            .textSelection(selectable ? .enabled : .disabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 

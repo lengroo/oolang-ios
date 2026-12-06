@@ -94,7 +94,9 @@ struct TiebaServerError: LocalizedError {
     let message: String
 
     var errorDescription: String? {
-        message.isEmpty ? "贴吧返回了错误 \(code)" : message
+        // Always show the code: a bare message like "未知错误" says nothing about
+        // why the server refused, and the code is what identifies the reason.
+        message.isEmpty ? "贴吧返回了错误 \(code)" : "\(message)（\(code)）"
     }
 }
 

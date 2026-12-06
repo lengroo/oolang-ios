@@ -6,3 +6,4 @@ DerivedData/
 *.ipa
 .DS_Store
 Resources/Assets.xcassets/image_emoticon*.imageset/*.png
+Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png

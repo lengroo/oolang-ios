@@ -959,9 +959,8 @@ struct ThreadRowView: View {
             .font(.system(size: 16, weight: .bold))
             .lineLimit(2)
 
-            if !thread.previewText.isEmpty {
-                Text(thread.previewText)
-                    .font(.system(size: 15))
+            if thread.hasPreview {
+                EmoticonText(contents: thread.abstracts, font: .system(size: 15), selectable: false)
                     .lineLimit(3)
             }
 

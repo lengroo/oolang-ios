@@ -344,6 +344,8 @@ enum PbDecode {
         var isGood = false
         var author: TiebaUser?
         var abstracts: [RichContent] = []
+        /// The OP's own runs (ThreadInfo field 112), text plus emoticons.
+        var richAbstracts: [RichContent] = []
         var forumId: Int64 = 0
         var forumName = ""
         var video: TiebaVideo?
@@ -371,12 +373,20 @@ enum PbDecode {
             case (45, .varint): createTime = Int(reader.readInt32())
             case (56, .varint): authorId = reader.readInt64()
             case (74, .lengthDelimited): poll = pollInfo(reader.readBytes())
+            case (112, .lengthDelimited): richAbstracts.append(richContent(reader.readBytes()))
             case (124, .varint): agreeNum = Int(reader.readInt32())
             case (126, .lengthDelimited): hasAgree = agreeHasAgree(reader.readBytes())
             case (79, .lengthDelimited): video = self.video(reader.readBytes())
             default: reader.skip(tag.wire)
             }
         }
+        // The rich abstract (field 112) is the OP's own runs — text plus the
+        // type-2 emoticons — where the plain abstract list (field 21) is a
+        // flattened string with the emoticons dropped. Upstream builds its feed
+        // preview from the rich runs, so this does too; field 21 stays as the
+        // fallback for threads whose server answer carries no rich runs.
+        let rich = richAbstracts.filter { $0.type == 2 || [0, 18, 40].contains($0.type) }
+        if !rich.isEmpty { abstracts = rich }
         return ThreadSummary(
             id: id, title: title, replyNum: replyNum, viewNum: viewNum, agreeNum: agreeNum,
             commentNum: commentNum, createTime: createTime, isTop: isTop, isGood: isGood,

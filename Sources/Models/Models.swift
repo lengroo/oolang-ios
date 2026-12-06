@@ -190,10 +190,19 @@ struct ThreadSummary: Identifiable, Hashable {
     var isActivity: Bool = false
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
+    /// Whether the preview has anything to show: text, or an emoticon on its
+    /// own (an emoticon-only post has empty previewText, but still renders).
+    var hasPreview: Bool {
+        !previewText.isEmpty || abstracts.contains { $0.type == 2 }
+    }
     /// The thread's preview text: the abstracts' text and pictures, in order.
+    /// An emoticon run contributes nothing here — it is not text, and the
+    /// literal token must never leak into a plain-text preview or a keyword
+    /// match; the rows render it as a picture instead.
     var previewText: String {
         abstracts.map { content in
-            content.isImage ? "[图片]" : content.text
+            if content.type == 2 { return "" }
+            return content.isImage ? "[图片]" : content.text
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var previewImages: [RichContent] {
