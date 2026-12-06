@@ -79,6 +79,19 @@ final class EmoticonStore: ObservableObject {
     }
 }
 
+/// Applies text selection only when asked: `.enabled` and `.disabled` are
+/// different types, so a ternary over them does not compile — branch instead.
+private struct TextSelection: ViewModifier {
+    let selectable: Bool
+    func body(content: Content) -> some View {
+        if selectable {
+            content.textSelection(.enabled)
+        } else {
+            content.textSelection(.disabled)
+        }
+    }
+}
+
 /// What a post says, with the emoticons drawn inline: text runs as text, image_emoticonN as the
 /// picture it names. A picture the run holds contributes nothing here — the caller shows
 /// the post's pictures as images of their own, so the text must not also say [图片].
@@ -94,7 +107,7 @@ struct EmoticonText: View {
     var body: some View {
         composed
             .font(font)
-            .textSelection(selectable ? .enabled : .disabled)
+            .modifier(TextSelection(selectable: selectable))
             .fixedSize(horizontal: false, vertical: true)
     }
 
