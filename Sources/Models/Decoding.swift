@@ -403,7 +403,7 @@ enum PbDecode {
         var reader = ProtoReader(bytes)
         var title = ""
         var isMulti = false
-        var totalVotes: Int64 = 0
+        var voters: Int64 = 0
         var isPolled = false
         var polledValue = ""
         var endTime = 0
@@ -434,14 +434,14 @@ enum PbDecode {
                     options.append(PollOption(id: id, votes: votes, text: text, image: image))
                 }
             case (10, .varint): status = Int(reader.readInt32())
-            case (11, .varint): totalVotes = reader.readInt64()
+            case (3, .varint): voters = reader.readInt64()
             case (12, .lengthDelimited): title = reader.readString()
             default: reader.skip(tag.wire)
             }
         }
         guard !options.isEmpty else { return nil }
         return Poll(
-            title: title, isMulti: isMulti, totalVotes: totalVotes, isPolled: isPolled,
+            title: title, isMulti: isMulti, voters: voters, isPolled: isPolled,
             polledValue: polledValue, endTime: endTime, options: options, status: status
         )
     }

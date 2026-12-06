@@ -306,15 +306,19 @@ final class ProtobufAPI {
 
     // MARK: - 发帖 c/c/post/addPollPost（投票）
 
-    /// AddPollPostRequestData: thread_id 1, options 2, forum_id 3.
+    /// AddPollPostRequestData: thread_id 1, options 2, forum_id 4.
     func vote(threadId: Int64, forumId: Int64, optionIds: [Int]) async throws {
         var request = ProtoWriter()
         var data = ProtoWriter()
         data.int64(1, threadId)
         data.string(2, optionIds.map { String($0) }.joined(separator: ","))
-        data.int64(3, forumId)
+        // AddPollPostRequestData: thread_id 1, options 2, forum_id 4 — not 3.
+        data.int64(4, forumId)
         request.message(1, data.data)
         let fields = FormSignature.signedParams(params.form(.proto, includeTbs: true), withSig: false)
-        _ = try await client.postProtobuf(.proto, path: "c/c/post/addPollPost?cmd=309006&format=protobuf", message: request.data, fields: fields)
+        let bytes = try await client.postProtobuf(.proto, path: "c/c/post/addPollPost?cmd=309006&format=protobuf", message: request.data, fields: fields)
+        // This response carries its error in field 2, not field 1, so check it here;
+        // postProtobuf's own check only sees the data's error_code.
+        try TiebaErrorReader.checkVote(bytes)
     }
 }

@@ -18,9 +18,17 @@ final class EmoticonStore: ObservableObject {
     }
 
     /// The picture for an emoticon, or nil while it is still on its way; asking starts the load.
+    /// The classic set ships in the asset catalog, so it is there on first render — no
+    /// network, no wait, no missed update. Anything not bundled still falls back to the
+    /// server's copy.
     func image(_ id: String) -> UIImage? {
         if let image = images[id] { return image }
         if failed.contains(id) { return nil }
+        if let bundled = UIImage(named: id) {
+            let scaled = Self.scaled(bundled)
+            images[id] = scaled
+            return scaled
+        }
         load(id)
         return nil
     }
@@ -111,9 +119,12 @@ struct EmoticonText: View {
 
     /// Splits one run into text and the emoticons it names. A picture is skipped: the
     /// caller renders the post's pictures as images below, so emitting "[图片]" here
-    /// would print the placeholder above the picture itself.
+    /// would print the placeholder above the picture itself. A type-2 run is an
+    /// emoticon, never a picture (upstream maps type 2 to an emoticon span), so it
+    /// is not skipped even if the server attached a picture URL to it — skipping
+    /// it would drop the emoji entirely.
     static func segments(of content: RichContent) -> [Segment] {
-        if content.isImage { return [] }
+        if content.isImage && content.type != 2 { return [] }
 
         let raw = content.text
         guard raw.contains("image_emoticon") else { return [.text(raw)] }
@@ -132,7 +143,8 @@ struct EmoticonText: View {
                 digits.append(character)
                 tail = tail.dropFirst()
             }
-            out.append(digits.isEmpty ? .text(mark) : .emoticon(mark + digits))
+            // A bare image_emoticon is the first one, as upstream normalizes it.
+            out.append(.emoticon(digits.isEmpty ? "image_emoticon1" : mark + digits))
             rest = tail
         }
 

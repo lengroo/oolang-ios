@@ -209,12 +209,15 @@ struct ThreadSummary: Identifiable, Hashable {
 }
 
 /// A vote on a thread, from tieba.PollInfo (ThreadInfo.poll_info 74): the title 12,
-/// whether several choices can be picked 2, the vote total 11, whether this account
+/// whether several choices can be picked 2, the people count 3, whether this account
 /// already voted 5 and what it picked 6, the deadline 8, the choices 9, the state 10.
 struct Poll: Hashable {
     let title: String
     let isMulti: Bool
-    let totalVotes: Int64
+    /// How many people have voted (PollInfo total_num, field 3) — the "N 人参与" count.
+    let voters: Int64
+    /// The shares' denominator, as upstream computes it: the options' votes added up.
+    var totalOptionVotes: Int64 { options.reduce(0) { $0 + $1.votes } }
     let isPolled: Bool
     let polledValue: String
     let endTime: Int

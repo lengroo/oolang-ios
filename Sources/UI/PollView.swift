@@ -36,7 +36,7 @@ struct PollView: View {
     private var showsResults: Bool { poll.isPolled || justVoted || isClosed }
 
     private var metaText: String {
-        var text = "\(poll.isMulti ? "多选" : "单选") · \(poll.totalVotes) 人参与"
+        var text = "\(poll.isMulti ? "多选" : "单选") · \(poll.voters) 人参与"
         if isClosed { text += " · 已结束" }
         return text
     }
@@ -82,7 +82,7 @@ struct PollView: View {
     }
 
     private func optionRow(_ option: PollOption) -> some View {
-        let share = Double(option.votes) / Double(max(poll.totalVotes, 1))
+        let share = Double(option.votes) / Double(max(poll.totalOptionVotes, 1))
         // The picked option reads from its stronger fill, not from a check mark.
         let isPicked = picked.contains(option.id)
         let isSelected = selected.contains(option.id)

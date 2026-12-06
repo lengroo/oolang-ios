@@ -5,3 +5,4 @@ DerivedData/
 *.xcarchive
 *.ipa
 .DS_Store
+Resources/Assets.xcassets/image_emoticon*.imageset/*.png

@@ -138,6 +138,23 @@ enum TiebaErrorReader {
         }
     }
 
+    /// AddPollPostResponse is unlike other responses: the data is field 1 and the error
+    /// is field 2, so the usual field-1 check only sees the data's own error_code.
+    /// Check the error field too, and throw whichever is non-zero.
+    static func checkVote(_ bytes: [UInt8]) throws {
+        var reader = ProtoReader(bytes)
+        while let tag = reader.nextTag() {
+            if tag.field == 2, tag.wire == .lengthDelimited {
+                let body = reader.readBytes()
+                if let error = parse(body), error.code != 0 {
+                    throw error
+                }
+            } else {
+                reader.skip(tag.wire)
+            }
+        }
+    }
+
     /// The data field of a response, parsed for its captcha fields — only run when the
     /// error already said captcha, so the common path pays nothing for it.
     private static func captchaChallenge(in bytes: [UInt8]) -> CaptchaChallenge? {
