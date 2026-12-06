@@ -93,7 +93,9 @@ final class BlockRuleStore: ObservableObject {
         guard rule.isActive else { return false }
         let needle = normalize(rule.keyword)
         guard !needle.isEmpty else { return false }
-        let haystack = normalize(thread.title + " " + thread.previewText)
+        // The bar name counts too: a keyword like 狩 must catch a promo thread
+        // even if its title were ever phrased without the word.
+        let haystack = normalize(thread.title + " " + thread.previewText + " " + thread.forumName)
         return haystack.contains(needle)
     }
 
@@ -150,5 +152,77 @@ final class BlockRuleStore: ObservableObject {
             rules.append(rule)
         }
         persist()
+    }
+}
+
+/// One blocked forum, kept locally so the block holds even when the server-side
+/// dislike never lands (a promo thread can arrive with forum id 0, which the
+/// server will not record) and even after a relaunch (the old in-memory set
+/// forgot the block). The name is stored beside the id so a thread whose id is
+/// 0 but whose displayed bar name matches is still caught. Unblocking from the
+/// server-side 屏蔽的吧 page clears the local entry too.
+struct BlockedForum: Codable, Hashable {
+    var id: Int64
+    var name: String
+}
+
+@MainActor
+final class BlockedForumsStore: ObservableObject {
+    static let shared = BlockedForumsStore()
+
+    @Published private(set) var forums: [BlockedForum] = []
+
+    private let key = "blocked_forums_v1"
+    private let defaults = UserDefaults.standard
+
+    private init() {
+        if let data = defaults.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([BlockedForum].self, from: data) {
+            forums = decoded
+        }
+    }
+
+    private func persist() {
+        objectWillChange.send()
+        if let data = try? JSONEncoder().encode(forums) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    func block(id: Int64, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // No id and no name means the forum cannot be identified at all; there
+        // is nothing to match later, so do not store an empty entry.
+        guard id != 0 || !trimmed.isEmpty else { return }
+        if let index = forums.firstIndex(where: {
+            (id != 0 && $0.id == id) || (id == 0 && !trimmed.isEmpty && $0.name == trimmed)
+        }) {
+            if forums[index].name.isEmpty, !trimmed.isEmpty {
+                forums[index].name = trimmed
+                persist()
+            }
+            return
+        }
+        forums.append(BlockedForum(id: id, name: trimmed))
+        persist()
+    }
+
+    func unblock(id: Int64, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        forums.removeAll { (id != 0 && $0.id == id) || (!$0.name.isEmpty && $0.name == trimmed) }
+        persist()
+    }
+
+    /// A thread is blocked when its forum id matches, or — for promo threads
+    /// that arrive with id 0 — when its displayed bar name matches.
+    func isBlocked(_ thread: ThreadSummary) -> Bool {
+        isBlocked(id: thread.forumId, name: thread.forumName)
+    }
+
+    func isBlocked(id: Int64, name: String) -> Bool {
+        if id != 0, forums.contains(where: { $0.id == id }) { return true }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, forums.contains(where: { $0.name == trimmed }) { return true }
+        return false
     }
 }

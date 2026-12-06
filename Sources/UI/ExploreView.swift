@@ -34,7 +34,7 @@ struct ExploreView: View {
     @State private var viewerRequest: ViewerRequest?
     @State private var toast: String?
     @State private var dislikedThreadIds: Set<Int64> = []
-    @State private var dislikedForumIds: Set<Int64> = []
+    @ObservedObject private var blockedForums = BlockedForumsStore.shared
     @State private var hasMore = true
     @State private var hotRankSort: HotRankSort = .views
     @State private var hotRankExpanded = false
@@ -360,7 +360,7 @@ struct ExploreView: View {
                 let fresh = result.threads.filter { thread in
                     !threads.contains { $0.id == thread.id }
                         && !dislikedThreadIds.contains(thread.id)
-                        && !dislikedForumIds.contains(thread.forumId)
+                        && !blockedForums.isBlocked(thread)
                         && !blockRules.shouldRemove(thread)
                         && !blockRules.shouldHide(thread)
                 }
@@ -378,6 +378,7 @@ struct ExploreView: View {
                 let result = try await ProtobufAPI.shared.userLike(pageTag: pageTag, lastRequestUnix: lastRequestUnix)
                 let fresh = result.threads.filter { thread in
                     !threads.contains { $0.id == thread.id }
+                        && !blockedForums.isBlocked(thread)
                         && !blockRules.shouldRemove(thread)
                         && !blockRules.shouldHide(thread)
                 }
@@ -390,7 +391,7 @@ struct ExploreView: View {
                 let result = try await ProtobufAPI.shared.hotThreads(tabCode: "all")
                 threads = result.threads.filter { thread in
                     !dislikedThreadIds.contains(thread.id)
-                        && !dislikedForumIds.contains(thread.forumId)
+                        && !blockedForums.isBlocked(thread)
                         && !blockRules.shouldRemove(thread)
                         && !blockRules.shouldHide(thread)
                 }
@@ -424,21 +425,29 @@ struct ExploreView: View {
     /// for 不感兴趣, the whole forum for 屏蔽这个吧.
     private func dislike(_ thread: ThreadSummary, reasonId: Int, extra: String) async {
         guard account.isSignedIn else { rowActions.showLogin = true; return }
+        // The local block goes in first, before the server call: when the server
+        // refuses the dislike (a promo thread can carry forum id 0, which it will
+        // not record), the thread must still vanish here instead of staying put.
+        // A server failure afterwards only means the server-side record did not
+        // land; the local block stands.
+        if reasonId == 7 {
+            blockedForums.block(id: thread.forumId, name: thread.forumName)
+            threads.removeAll {
+                (thread.forumId != 0 && $0.forumId == thread.forumId)
+                    || (!$0.forumName.isEmpty && $0.forumName == thread.forumName)
+            }
+            showToast("已屏蔽这个吧")
+        } else {
+            dislikedThreadIds.insert(thread.id)
+            threads.removeAll { $0.id == thread.id }
+            showToast("已减少此类推荐")
+        }
         let clickTime = Int64(Date().timeIntervalSince1970 * 1000)
         do {
             try await FormAPI.shared.submitDislike(
                 threadId: thread.id, forumId: thread.forumId,
                 reasonIds: [reasonId], extras: [extra], clickTime: clickTime
             )
-            if reasonId == 7 {
-                dislikedForumIds.insert(thread.forumId)
-                threads.removeAll { $0.forumId == thread.forumId }
-                showToast("已屏蔽这个吧")
-            } else {
-                dislikedThreadIds.insert(thread.id)
-                threads.removeAll { $0.id == thread.id }
-                showToast("已减少此类推荐")
-            }
         } catch {
             errorMessage = error.localizedDescription
         }

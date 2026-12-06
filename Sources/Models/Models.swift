@@ -167,8 +167,11 @@ struct ThreadSummary: Identifiable, Hashable {
     let isGood: Bool
     let author: TiebaUser?
     let abstracts: [RichContent]
-    let forumId: Int64
-    let forumName: String
+    /// Mutable on purpose: the thread page's own ThreadInfo carries no forum
+    /// (the forum rides beside it in the response), so the decoder fills these
+    /// in from the response's forum when the thread's own are empty.
+    var forumId: Int64
+    var forumName: String
     /// The thread's video, when it has one.
     var video: TiebaVideo? = nil
     /// The pictures the thread carries, from ThreadInfo.media 22 — the list previews these.

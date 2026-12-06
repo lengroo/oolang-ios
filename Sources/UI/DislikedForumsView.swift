@@ -9,6 +9,20 @@ struct DislikedForumsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var cancelling: Int64?
+    @State private var cancellingLocal: BlockedForum?
+    @ObservedObject private var blockedForums = BlockedForumsStore.shared
+
+    /// Locally blocked forums the server does not list (a promo thread can carry
+    /// forum id 0, which the server never records): shown here so they can be
+    /// let back in, instead of being stuck with no way out.
+    private var localOnlyForums: [BlockedForum] {
+        blockedForums.forums.filter { blocked in
+            !forums.contains {
+                (blocked.id != 0 && $0.id == blocked.id)
+                    || (!$0.name.isEmpty && $0.name == blocked.name)
+            }
+        }
+    }
 
     var body: some View {
         List {
@@ -22,7 +36,7 @@ struct DislikedForumsView: View {
             }
             if forums.isEmpty && isLoading {
                 LoadingRow()
-            } else if forums.isEmpty && errorMessage == nil {
+            } else if forums.isEmpty && localOnlyForums.isEmpty && errorMessage == nil {
                 EmptyHint(
                     title: "没有屏蔽的吧",
                     systemImage: "eye.slash",
@@ -54,6 +68,32 @@ struct DislikedForumsView: View {
                     }
                 }
                 .padding(.vertical, 2)
+            }
+            if !localOnlyForums.isEmpty {
+                Section("仅本地屏蔽") {
+                    ForEach(localOnlyForums, id: \.self) { forum in
+                        HStack(spacing: 12) {
+                            AvatarView(url: nil, name: forum.name, size: 44, ring: true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(forum.name.isEmpty ? "未知吧" : forum.name).font(.subheadline.weight(.semibold))
+                                Text("服务端没有记录，仅在这台设备上屏蔽")
+                                    .font(.caption2)
+                                    .foregroundStyle(OolongTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if cancellingLocal == forum {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button("取消屏蔽") { Task { await cancelLocal(forum) } }
+                                    .font(.footnote.weight(.medium))
+                                    .buttonStyle(.bordered)
+                                    .tint(OolongTheme.secondaryText)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
             }
             if hasMore && !isLoading {
                 LoadMoreButton { Task { await loadMore() } }
@@ -97,8 +137,23 @@ struct DislikedForumsView: View {
         do {
             try await FormAPI.shared.cancelDislike(forumId: forum.id)
             withAnimation(OolongMotion.dismiss) { forums.removeAll { $0.id == forum.id } }
+            // The local block goes with it, or the forum would stay hidden here
+            // even after the server-side unblock.
+            BlockedForumsStore.shared.unblock(id: forum.id, name: forum.name)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Lets a locally-only blocked forum back in. The server is asked too when
+    /// the entry carries a real id, but its answer does not gate the local
+    /// unblock — the server never recorded this entry in the first place.
+    private func cancelLocal(_ forum: BlockedForum) async {
+        cancellingLocal = forum
+        defer { cancellingLocal = nil }
+        if forum.id != 0 {
+            try? await FormAPI.shared.cancelDislike(forumId: forum.id)
+        }
+        blockedForums.unblock(id: forum.id, name: forum.name)
     }
 }

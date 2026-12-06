@@ -726,6 +726,16 @@ enum PbDecode {
                 reader.skip(tag.wire)
             }
         }
+        // The thread page's own ThreadInfo carries no forum (field 27/28 are
+        // absent — the forum rides beside it in the response's field 2), so a
+        // thread that arrives without one takes the response's forum. Without
+        // this, the detail page's threadInfo shadows the list entry's correct
+        // forum with id 0 and an empty name, and every write from the page sends
+        // the wrong forum: the reply fails with 230271 and the vote with 300000.
+        if thread?.forumId == 0, let forum {
+            thread?.forumId = forum.id
+            thread?.forumName = forum.name
+        }
         return ThreadPage(thread: thread, forum: forum, posts: posts, page: page)
     }
 

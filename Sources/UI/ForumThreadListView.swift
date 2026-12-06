@@ -24,6 +24,7 @@ struct ForumThreadListView: View {
     @State private var viewerRequest: ViewerRequest?
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var blockRules = BlockRuleStore.shared
+    @ObservedObject private var blockedForums = BlockedForumsStore.shared
     /// The like and open actions for this list's rows.
     @StateObject private var rowActions = ThreadRowActions()
     @State private var following = false
@@ -459,19 +460,26 @@ struct ForumThreadListView: View {
     /// for 不感兴趣, the whole forum for 屏蔽这个吧. (ExploreView.dislike.)
     private func dislike(_ thread: ThreadSummary, reasonId: Int, extra: String) async {
         guard account.isSignedIn else { rowActions.showLogin = true; return }
+        // Local first, same as ExploreView: a server refusal must not leave the
+        // thread in place. A forum blocked here also lands in the shared store,
+        // so the recommend feed stops showing it too.
+        if reasonId == 7 {
+            blockedForums.block(id: thread.forumId, name: thread.forumName)
+            threads.removeAll {
+                (thread.forumId != 0 && $0.forumId == thread.forumId)
+                    || (!$0.forumName.isEmpty && $0.forumName == thread.forumName)
+            }
+            showToast("已屏蔽这个吧")
+        } else {
+            threads.removeAll { $0.id == thread.id }
+            showToast("已减少此类推荐")
+        }
         let clickTime = Int64(Date().timeIntervalSince1970 * 1000)
         do {
             try await FormAPI.shared.submitDislike(
                 threadId: thread.id, forumId: thread.forumId,
                 reasonIds: [reasonId], extras: [extra], clickTime: clickTime
             )
-            if reasonId == 7 {
-                threads.removeAll { $0.forumId == thread.forumId }
-                showToast("已屏蔽这个吧")
-            } else {
-                threads.removeAll { $0.id == thread.id }
-                showToast("已减少此类推荐")
-            }
         } catch {
             errorMessage = error.localizedDescription
         }
