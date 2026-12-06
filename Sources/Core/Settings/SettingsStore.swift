@@ -19,6 +19,16 @@ final class SettingsStore: ObservableObject {
             }
             defaults.set(true, forKey: Keys.imageLoadTypeMigrated)
         }
+        // The accent choices are upstream's six now: the old 乌龙绿/晚霞橙/墨色
+        // map to their nearest upstream colour, and 贴吧蓝 takes upstream's
+        // name 海蓝 (the hue itself, #4477E0, does not change).
+        if defaults.object(forKey: Keys.accentNameMigrated) == nil {
+            let map = ["乌龙绿": "竹青", "晚霞橙": "朱红", "墨色": "墨黑", "贴吧蓝": "海蓝"]
+            if let old = defaults.string(forKey: Keys.accentName), let new = map[old] {
+                defaults.set(new, forKey: Keys.accentName)
+            }
+            defaults.set(true, forKey: Keys.accentNameMigrated)
+        }
     }
 
     private func flag(_ key: String, _ fallback: Bool) -> Bool {
@@ -107,7 +117,7 @@ final class SettingsStore: ObservableObject {
     // MARK: - 外观
 
     var accentName: String {
-        get { defaults.string(forKey: Keys.accentName) ?? AccentChoice.tieba.rawValue }
+        get { defaults.string(forKey: Keys.accentName) ?? AccentChoice.blue.rawValue }
         set { set(newValue, Keys.accentName) }
     }
 
@@ -121,6 +131,42 @@ final class SettingsStore: ObservableObject {
     var appearance: Int {
         get { defaults.object(forKey: Keys.appearance) as? Int ?? 0 }
         set { set(newValue, Keys.appearance) }
+    }
+
+    /// Which dark background the app draws: blue_dark (静谧蓝）, grey_dark
+    /// (深邃灰）, amoled_dark (纯黑）. Upstream's default is amoled_dark.
+    var darkTheme: String {
+        get { defaults.string(forKey: Keys.darkTheme) ?? "amoled_dark" }
+        set { set(newValue, Keys.darkTheme) }
+    }
+
+    /// How the light theme uses the accent: plain (素雅， black and white with
+    /// the colour only for links and buttons) or bright (明快， the colour
+    /// throughout). Upstream's default is plain.
+    var colorStyle: String {
+        get { defaults.string(forKey: Keys.colorStyle) ?? "plain" }
+        set { set(newValue, Keys.colorStyle) }
+    }
+
+    /// The custom accent's hex, "#RRGGBB", or nil when none was picked yet.
+    var customAccentHex: String? {
+        get { defaults.string(forKey: Keys.customAccentHex) }
+        set {
+            objectWillChange.send()
+            if let newValue {
+                defaults.set(newValue, forKey: Keys.customAccentHex)
+            } else {
+                defaults.removeObject(forKey: Keys.customAccentHex)
+            }
+        }
+    }
+
+    /// The display's preferred refresh rate, in Hz: 120 on ProMotion hardware,
+    /// 60 to save power. Only a hint to the system — Low Power Mode still caps
+    /// at 60, and a display without ProMotion is 60 no matter what.
+    var frameRate: Int {
+        get { defaults.object(forKey: Keys.frameRate) as? Int ?? 120 }
+        set { set(newValue, Keys.frameRate); FrameRateManager.shared.apply() }
     }
 
     /// Incognito mode (the mask switch on the Me page): while on, threads are
@@ -370,7 +416,12 @@ final class SettingsStore: ObservableObject {
         static let autoSignTime = "auto_sign_time"
         static let reduceMotion = "reduceMotion"
         static let accentName = "accentName"
+        static let accentNameMigrated = "accent_name_migrated"
+        static let darkTheme = "dark_theme"
+        static let colorStyle = "theme_color_style"
+        static let customAccentHex = "custom_primary_color"
         static let appearance = "appearance"
+        static let frameRate = "frameRate"
         static let incognito = "incognito"
         static let pinnedForumIds = "pinnedForumIds"
         static let followedGridColumns = "followedGridColumns"
@@ -403,24 +454,45 @@ final class SettingsStore: ObservableObject {
     }
 }
 
-/// The accent colours the settings offer, named as the Android themes are.
+/// The accent colours the settings offer, upstream's six plus a custom one,
+/// named as the Android themes are. The old four (乌龙绿/贴吧蓝/晚霞橙/墨色)
+/// are migrated to their nearest upstream colour in init.
 enum AccentChoice: String, CaseIterable, Identifiable {
-    case oolong = "乌龙绿"
-    case tieba = "贴吧蓝"
-    case sunset = "晚霞橙"
-    case ink = "墨色"
+    case blue = "海蓝"
+    case black = "墨黑"
+    case pink = "樱粉"
+    case red = "朱红"
+    case green = "竹青"
+    case purple = "堇紫"
+    case custom = "自定义"
 
     var id: String { rawValue }
 
-    /// The accent's fixed RGB, the brand hue itself. Tieba blue is upstream's
-    /// #4477E0; lime is kept as a choice but is no longer the default.
+    /// The accent's fixed RGB, the brand hue itself. The six are upstream's
+    /// ACCENTS: #4477E0, #000000, #D9577A, #D6362C, #2F8F5B, #6E52C9. The
+    /// custom one reads the stored hex (key custom_primary_color), defaulting
+    /// to upstream's blue when nothing valid was saved.
     var rgb: (r: Double, g: Double, b: Double) {
         switch self {
-        case .oolong: return (0.44, 0.60, 0.13)
-        case .tieba: return (0.267, 0.467, 0.878)
-        case .sunset: return (0.93, 0.45, 0.20)
-        case .ink: return (0.28, 0.30, 0.34)
+        case .blue: return (0x44 / 255, 0x77 / 255, 0xE0 / 255)
+        case .black: return (0, 0, 0)
+        case .pink: return (0xD9 / 255, 0x57 / 255, 0x7A / 255)
+        case .red: return (0xD6 / 255, 0x36 / 255, 0x2C / 255)
+        case .green: return (0x2F / 255, 0x8F / 255, 0x5B / 255)
+        case .purple: return (0x6E / 255, 0x52 / 255, 0xC9 / 255)
+        case .custom: return Self.customRGB ?? (0x44 / 255, 0x77 / 255, 0xE0 / 255)
         }
+    }
+
+    /// The stored custom hex as RGB, or nil when nothing valid was saved.
+    private static var customRGB: (r: Double, g: Double, b: Double)? {
+        guard var text = SettingsStore.shared.customAccentHex?
+            .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = UInt64(text, radix: 16) else { return nil }
+        return (Double((value >> 16) & 0xFF) / 255,
+                Double((value >> 8) & 0xFF) / 255,
+                Double(value & 0xFF) / 255)
     }
 
     var color: Color {
@@ -428,29 +500,91 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 
     /// How far the text variant darkens toward black in light mode (1.0 = unchanged).
-    /// Chosen so the text reads at least 4.5:1 on white and on the 12%/15% tints:
-    /// lime 0.75 (5.5:1 / 4.8:1), blue 0.80 (6.1:1 / 5.3:1), orange 0.70 (5.5:1 / 4.9:1),
-    /// ink already passes in light mode, so it stays put.
+    /// Chosen so the text reads at least 4.5:1 on white (verified in Python):
+    /// blue 0.95 (4.62:1), black 1.00 (21:1), pink 0.90 (4.52:1),
+    /// red 1.00 (4.75:1), green 0.90 (4.83:1), purple 1.00 (5.66:1).
+    /// A custom colour has no verified constant, so its scale is searched
+    /// at runtime instead of guessed.
     var lightTextScale: Double {
         switch self {
-        case .oolong: return 0.75
-        case .tieba: return 0.80
-        case .sunset: return 0.70
-        case .ink: return 1.0
+        case .blue: return 0.95
+        case .black: return 1.0
+        case .pink: return 0.90
+        case .red: return 1.0
+        case .green: return 0.90
+        case .purple: return 1.0
+        case .custom: return Self.scaleForWhite(rgb)
         }
     }
 
     /// How far the text variant lightens toward white in dark mode (0.0 = unchanged).
-    /// The dark surfaces are blue-tinted now (#17212B background, #202B37 card), not
-    /// black, so every hue needs lightening to hold 4.5:1 on the card and on the 12%
-    /// tint over it: lime 0.20, blue 0.30, orange 0.10, ink 0.45.
+    /// Chosen so the text reads at least 4.5:1 on the lightest dark card #202B37
+    /// (verified in Python; #2A2A2A reads the same, #101010 reads better):
+    /// blue 0.20 (4.70:1), black 0.60 (5.04:1), pink 0.15 (4.68:1),
+    /// red 0.30 (4.70:1), green 0.20 (4.87:1), purple 0.30 (4.63:1).
     var darkTextLighten: Double {
         switch self {
-        case .oolong: return 0.20
-        case .tieba: return 0.30
-        case .sunset: return 0.10
-        case .ink: return 0.45
+        case .blue: return 0.20
+        case .black: return 0.60
+        case .pink: return 0.15
+        case .red: return 0.30
+        case .green: return 0.20
+        case .purple: return 0.30
+        case .custom: return Self.lightenForDarkCard(rgb)
         }
+    }
+
+    /// WCAG relative luminance of an sRGB colour, for the custom-colour search.
+    private static func luminance(_ rgb: (r: Double, g: Double, b: Double)) -> Double {
+        func linear(_ c: Double) -> Double {
+            c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+    }
+
+    private static func contrast(_ a: (r: Double, g: Double, b: Double),
+                                 _ b: (r: Double, g: Double, b: Double)) -> Double {
+        let la = luminance(a), lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// The least-darkened scale of rgb that still reads 4.5:1 on white, in 0.05 steps.
+    private static func scaleForWhite(_ rgb: (r: Double, g: Double, b: Double)) -> Double {
+        var scale = 1.0
+        while scale > 0.05 {
+            let v = (r: rgb.r * scale, g: rgb.g * scale, b: rgb.b * scale)
+            if contrast(v, (1, 1, 1)) >= 4.5 { return scale }
+            scale -= 0.05
+        }
+        return 0.05
+    }
+
+    /// The smallest lighten toward white that reads 4.5:1 on the lightest dark
+    /// card #202B37, in 0.05 steps.
+    private static func lightenForDarkCard(_ rgb: (r: Double, g: Double, b: Double)) -> Double {
+        var lighten = 0.0
+        while lighten < 1.0 {
+            let v = (r: rgb.r + (1 - rgb.r) * lighten,
+                     g: rgb.g + (1 - rgb.g) * lighten,
+                     b: rgb.b + (1 - rgb.b) * lighten)
+            if contrast(v, (0x20 / 255, 0x2B / 255, 0x37 / 255)) >= 4.5 { return lighten }
+            lighten += 0.05
+        }
+        return 1.0
+    }
+
+    /// The text variant as raw RGB for one appearance, without reading the trait
+    /// collection: the preview cards draw light and dark side by side, so they
+    /// cannot use the trait-resolved textColor.
+    func textRGB(dark: Bool) -> (r: Double, g: Double, b: Double) {
+        if dark {
+            let l = darkTextLighten
+            return (r: rgb.r + (1 - rgb.r) * l,
+                    g: rgb.g + (1 - rgb.g) * l,
+                    b: rgb.b + (1 - rgb.b) * l)
+        }
+        let s = lightTextScale
+        return (r: rgb.r * s, g: rgb.g * s, b: rgb.b * s)
     }
 
     /// The accent as text: darkened in light mode, lightened in dark mode where the
@@ -458,30 +592,19 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     /// background. The brand hue never changes; only the lightness moves. Resolves
     /// from the trait collection at render time, so it follows the appearance.
     var textColor: Color {
-        let base = rgb
-        let light = (r: base.r * lightTextScale, g: base.g * lightTextScale, b: base.b * lightTextScale)
-        let dark = (
-            r: base.r + (1 - base.r) * darkTextLighten,
-            g: base.g + (1 - base.g) * darkTextLighten,
-            b: base.b + (1 - base.b) * darkTextLighten
-        )
-        return Color(uiColor: UIColor { traits in
-            let c = traits.userInterfaceStyle == .dark ? dark : light
+        Color(uiColor: UIColor { traits in
+            let c = self.textRGB(dark: traits.userInterfaceStyle == .dark)
             return UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
         })
     }
 
     /// The light-mode text value as a fixed fill: prominent buttons and the active
     /// tab pill put white text on the accent, and white on the brand hue is only
-    /// 3.0–3.8:1. This darker fill reads 5.5:1 or better for every accent, in both
+    /// 3.0–4.8:1. This darker fill reads 4.5:1 or better for every accent, in both
     /// appearances, while still reading as the same hue.
     var deepColor: Color {
-        let base = rgb
-        return Color(
-            red: base.r * lightTextScale,
-            green: base.g * lightTextScale,
-            blue: base.b * lightTextScale
-        )
+        let c = textRGB(dark: false)
+        return Color(red: c.r, green: c.g, blue: c.b)
     }
 }
 
@@ -490,6 +613,6 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 /// at it would recurse forever.
 enum AccentPalette {
     static var current: Color {
-        AccentChoice(rawValue: SettingsStore.shared.accentName)?.color ?? AccentChoice.tieba.color
+        AccentChoice(rawValue: SettingsStore.shared.accentName)?.color ?? AccentChoice.blue.color
     }
 }

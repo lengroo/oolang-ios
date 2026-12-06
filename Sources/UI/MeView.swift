@@ -105,7 +105,7 @@ struct MeView: View {
                                     Spacer()
                                     if settings.accentName == choice.rawValue {
                                         Image(systemName: "checkmark")
-                                            .foregroundStyle(OolongTheme.accentText)
+                                            .foregroundStyle(OolongTheme.emphasis)
                                     }
                                 }
                             }
@@ -356,7 +356,7 @@ struct MeView: View {
                             .font(.system(size: 14, weight: .bold))
                         Spacer()
                         if item.id == account.session?.id {
-                            Image(systemName: "checkmark").foregroundStyle(OolongTheme.accentText)
+                            Image(systemName: "checkmark").foregroundStyle(OolongTheme.emphasis)
                         }
                     }
                     .padding(.vertical, 12)
@@ -424,6 +424,7 @@ struct AboutView: View {
                 LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
                 LabeledContent("客户端身份", value: "22.10.1.0")
                 Link("GitHub 仓库", destination: URL(string: "https://github.com/lengroo/oolang-ios")!)
+                Link("Telegram 频道", destination: URL(string: "https://t.me/fengjimmm")!)
             }
             Section {
                 Text("Oolong 的非官方 iOS 移植。贴吧接口随手机会变，出问题时先看帖子页的报错。")
@@ -434,5 +435,6 @@ struct AboutView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 }

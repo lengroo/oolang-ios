@@ -342,11 +342,11 @@ struct ForumHomeView: View {
             if let signMessage {
                 Text(signMessage)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(OolongTheme.accentText)
+                    .foregroundStyle(OolongTheme.emphasis)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                    .background(OolongTheme.emphasisSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
@@ -652,7 +652,7 @@ struct FollowedForumGridCell: View {
                 if forum.isSigned {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(OolongTheme.accentText)
+                        .foregroundStyle(OolongTheme.emphasis)
                 } else if forum.level > 0 {
                     Text("Lv.\(forum.level)")
                         .font(.system(size: 11, weight: .bold))

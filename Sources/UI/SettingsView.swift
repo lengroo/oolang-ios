@@ -4,6 +4,7 @@ import SwiftUI
 /// (外观 / 浏览 / 发帖与回帖 / 屏蔽 / 隐私 / 一键签到 / 通用）, then 关于.
 /// The old single page's switches live in the page they belong to now.
 struct SettingsView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     @EnvironmentObject private var account: AccountModel
 
     @State private var showLogin = false

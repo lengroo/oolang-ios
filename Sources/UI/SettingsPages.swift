@@ -16,12 +16,16 @@ extension View {
 
 // MARK: - 外观
 
-/// 外观：主题、搜索栏位置、楼中楼样式、字体大小、深浅色、减弱动效。
-/// 上游还有语言、应用图标、动态取色、界面风格、材质、通透度、预测性返回：语言由 iOS 系统
-/// 按应用管理，图标没有可换的备选包，动态取色是 Android Monet，界面风格与材质是悬浮条本身
-/// （在 OolongApp.swift 里），预测性返回是 Android 系统手势——这些都没有对应的开关。
+/// 外观：浅色/深色/跟随系统的预览卡、深色背景、主题色板、配色风格，再加上
+/// 搜索栏位置、刷新率、楼中楼样式、字体大小、减弱动效。
+/// 上游还有语言、应用图标、动态取色、界面风格、材质、通透度、预测性返回、
+/// 莫奈、系统壁纸、壁纸开关：语言由 iOS 系统按应用管理，图标没有可换的备选包，
+/// 动态取色与莫奈是 Android Monet（需要 Material tonal palette 生成），
+/// 界面风格与材质是悬浮条本身（在 OolongApp.swift 里），预测性返回是 Android
+/// 系统手势，系统壁纸的颜色 iOS 读不到，壁纸开关要全站半透明主题——这些都没有对应的开关。
 struct AppearanceSettingsView: View {
     @ObservedObject private var settings = SettingsStore.shared
+    @State private var showCustomColor = false
 
     /// The font-size picker value: "system", or one of upstream's TextScale steps.
     private var fontSizeSelection: Binding<String> {
@@ -38,22 +42,71 @@ struct AppearanceSettingsView: View {
         )
     }
 
+    /// The colour-style description under the theme section, upstream's strings.
+    private var colorStyleDescription: String {
+        settings.colorStyle == "bright" ? "主题色用于界面各处" : "以黑白为主，主题色只作点缀"
+    }
+
     var body: some View {
         Form {
             Section {
-                Picker("主题选择", selection: $settings.accentName) {
-                    ForEach(AccentChoice.allCases) { choice in
-                        HStack {
-                            Circle().fill(choice.color).frame(width: 14, height: 14)
-                            Text(choice.rawValue)
+                HStack(spacing: 12) {
+                    AppearanceOption(name: "浅色", selected: settings.appearance == 1) {
+                        settings.appearance = 1
+                    } preview: {
+                        HomePreview(colors: .light(settings: settings))
+                    }
+                    AppearanceOption(name: "深色", selected: settings.appearance == 2) {
+                        settings.appearance = 2
+                    } preview: {
+                        HomePreview(colors: .dark(settings: settings))
+                    }
+                    AppearanceOption(name: "跟随系统", selected: settings.appearance == 0) {
+                        settings.appearance = 0
+                    } preview: {
+                        ZStack {
+                            HomePreview(colors: .light(settings: settings))
+                            HomePreview(colors: .dark(settings: settings))
+                                .clipShape(LowerRightHalf())
                         }
-                        .tag(choice.rawValue)
                     }
                 }
+                Picker("深色背景", selection: $settings.darkTheme) {
+                    Text("静谧蓝").tag("blue_dark")
+                    Text("深邃灰").tag("grey_dark")
+                    Text("纯黑").tag("amoled_dark")
+                }
+            } header: {
+                Text("外观")
+            }
+
+            Section {
+                AccentGrid(onCustom: { showCustomColor = true })
+                Picker("配色风格", selection: $settings.colorStyle) {
+                    Text("素雅").tag("plain")
+                    Text("明快").tag("bright")
+                }
+            } header: {
+                Text("主题色")
+            } footer: {
+                Text(colorStyleDescription)
+            }
+
+            Section {
                 Picker("搜索栏", selection: $settings.searchAtTop) {
                     Text("底栏旁").tag(false)
                     Text("顶部").tag(true)
                 }
+            }
+
+            Section {
+                Picker("刷新率", selection: $settings.frameRate) {
+                    Text("120Hz").tag(120)
+                    Text("60Hz").tag(60)
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("仅在支持 ProMotion 的设备上生效；低电量模式下系统会强制 60Hz。")
             }
 
             Section {
@@ -82,18 +135,360 @@ struct AppearanceSettingsView: View {
             }
 
             Section {
-                Picker("外观", selection: $settings.appearance) {
-                    Text("跟随系统").tag(0)
-                    Text("浅色").tag(1)
-                    Text("深色").tag(2)
-                }
                 Toggle("减弱动态效果", isOn: $settings.reduceMotion)
             }
         }
         .navigationTitle("外观")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
+        .sheet(isPresented: $showCustomColor) {
+            CustomColorSheet()
+        }
     }
 }
+
+/// The fixed colours one preview card draws with. The light card always draws
+/// the light values, the dark card always the chosen dark theme — the cards
+/// show both appearances side by side, so they cannot use the trait-resolved
+/// tokens.
+private struct ThemePreviewColors {
+    let background: Color
+    let card: Color
+    let searchField: Color
+    let chip: Color
+    let topBarContent: Color
+    let text: Color
+    let textSecondary: Color
+    let accent: Color
+    let emphasis: Color
+
+    static func light(settings: SettingsStore) -> ThemePreviewColors {
+        let accent = AccentPalette.current
+        let grey = Color(red: 0xF8 / 255, green: 0xF8 / 255, blue: 0xF8 / 255)
+        return ThemePreviewColors(
+            background: .white, card: .white,
+            searchField: grey, chip: grey,
+            topBarContent: .black,
+            text: .black.opacity(0.87), textSecondary: .black.opacity(0.60),
+            accent: accent,
+            emphasis: settings.colorStyle == "bright" ? accent : .black)
+    }
+
+    static func dark(settings: SettingsStore) -> ThemePreviewColors {
+        let surfaces = OolongTheme.darkPalette(settings.darkTheme)
+        let text = Color(red: 0xEE / 255, green: 0xEE / 255, blue: 0xEE / 255)
+        return ThemePreviewColors(
+            background: surfaces.background, card: surfaces.card,
+            searchField: surfaces.searchField, chip: surfaces.chip,
+            topBarContent: text,
+            text: text.opacity(0.87), textSecondary: text.opacity(0.60),
+            accent: OolongTheme.darkAccent,
+            emphasis: OolongTheme.emphasis(forDark: true))
+    }
+}
+
+/// A home page in miniature: the title, the search field, the tabs, two posts
+/// and the bottom bar. Upstream's HomePreview, in the preview's own colours.
+private struct HomePreview: View {
+    let colors: ThemePreviewColors
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let contentW = w - 16
+            let cardW = contentW - 12
+            ZStack(alignment: .bottom) {
+                colors.background
+                VStack(alignment: .leading, spacing: 6) {
+                    Capsule()
+                        .fill(colors.topBarContent)
+                        .frame(width: contentW * 0.45, height: 6)
+                    Capsule()
+                        .fill(colors.searchField)
+                        .frame(height: 10)
+                    HStack(spacing: 4) {
+                        Capsule().fill(colors.emphasis).frame(width: 18, height: 6)
+                        Capsule().fill(colors.chip).frame(width: 14, height: 6)
+                        Capsule().fill(colors.chip).frame(width: 14, height: 6)
+                    }
+                    ForEach(0..<2, id: \.self) { _ in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 4) {
+                                Circle().fill(colors.emphasis).frame(width: 8, height: 8)
+                                Capsule().fill(colors.text).frame(width: cardW * 0.5, height: 4)
+                            }
+                            Capsule().fill(colors.textSecondary).frame(width: cardW * 0.9, height: 3)
+                            Capsule().fill(colors.accent).frame(width: cardW * 0.6, height: 3)
+                        }
+                        .padding(6)
+                        .background(colors.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 12)
+                HStack(spacing: 0) {
+                    Spacer()
+                    Circle().fill(colors.emphasis).frame(width: 5, height: 5)
+                    Spacer()
+                    Circle().fill(colors.textSecondary).frame(width: 5, height: 5)
+                    Spacer()
+                    Circle().fill(colors.textSecondary).frame(width: 5, height: 5)
+                    Spacer()
+                }
+                .frame(height: 12)
+                .background(colors.chip, in: Capsule())
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+        }
+    }
+}
+
+/// The lower-right triangle: from the top-right corner down the right edge to
+/// the bottom-right, then to the bottom-left — upstream's LowerRightHalf, the
+/// half of the 跟随系统 preview that turns with the system.
+private struct LowerRightHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// One appearance choice (浅色/深色/跟随系统）: a 9:17 home-page preview, a
+/// 2pt emphasis ring and a check badge when selected, the name below.
+private struct AppearanceOption<Preview: View>: View {
+    @ObservedObject private var settings = SettingsStore.shared
+    let name: String
+    let selected: Bool
+    let onTap: () -> Void
+    @ViewBuilder let preview: () -> Preview
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 0) {
+                preview()
+                    .aspectRatio(9.0 / 17.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .topTrailing) {
+                        if selected {
+                            ZStack {
+                                Circle().fill(OolongTheme.emphasis).frame(width: 20, height: 20)
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(OolongTheme.onEmphasis)
+                            }
+                            .padding(6)
+                        }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(OolongTheme.separator, lineWidth: 1))
+                    .padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? OolongTheme.emphasis : .clear, lineWidth: 2))
+                Text(name)
+                    .font(.system(size: 13, weight: selected ? .bold : .medium))
+                    .foregroundStyle(selected ? Color.primary : OolongTheme.secondaryText)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+            }
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The theme colours, four to a row: a 52pt round swatch in its colours, a
+/// 2pt emphasis ring and a check when selected, the palette icon on the
+/// unselected custom swatch. Upstream's AccentGrid/Swatch.
+private struct AccentGrid: View {
+    @ObservedObject private var settings = SettingsStore.shared
+    var onCustom: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                swatch(.blue)
+                swatch(.black)
+                swatch(.pink)
+                swatch(.red)
+            }
+            HStack(spacing: 0) {
+                swatch(.green)
+                swatch(.purple)
+                swatch(.custom)
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    private func swatch(_ choice: AccentChoice) -> some View {
+        AccentSwatch(choice: choice, selected: settings.accentName == choice.rawValue) {
+            if choice == .custom
+                && (settings.accentName == AccentChoice.custom.rawValue || settings.customAccentHex == nil) {
+                onCustom()
+            } else {
+                settings.accentName = choice.rawValue
+            }
+        }
+    }
+}
+
+private struct AccentSwatch: View {
+    let choice: AccentChoice
+    let selected: Bool
+    let onTap: () -> Void
+    @ObservedObject private var settings = SettingsStore.shared
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// The swatch's fill for the current appearance: upstream's radial gradient
+    /// from the emphasis to the accent. In dark mode both ends are the lifted
+    /// colour (NightBlue for the default blue); in light plain mode the centre
+    /// is black and the edge is the colour itself.
+    private var fill: (emphasis: Color, accent: Color) {
+        if colorScheme == .dark {
+            if choice == .blue {
+                return (Color(red: 0x55 / 255, green: 0x88 / 255, blue: 0xD7 / 255),
+                        Color(red: 0x44 / 255, green: 0x77 / 255, blue: 0xE0 / 255))
+            }
+            let c = choice.textRGB(dark: true)
+            let lifted = Color(red: c.r, green: c.g, blue: c.b)
+            return (lifted, lifted)
+        }
+        let accent = choice.color
+        return (settings.colorStyle == "bright" ? accent : .black, accent)
+    }
+
+    /// What sits on the swatch: white, except in dark mode with a lifted
+    /// colour, where the dark background reads better (upstream's onEmphasis).
+    private var contentColor: Color {
+        if colorScheme == .dark && choice != .blue {
+            OolongTheme.darkPalette(settings.darkTheme).background
+        } else {
+            .white
+        }
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 0) {
+                ZStack {
+                    Circle()
+                        .fill(RadialGradient(colors: [fill.emphasis, fill.accent], center: .center, startRadius: 0, endRadius: 22))
+                        .frame(width: 44, height: 44)
+                        .overlay(Circle().stroke(OolongTheme.separator, lineWidth: 1))
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(contentColor)
+                    } else if choice == .custom {
+                        Image(systemName: "paintpalette")
+                            .font(.system(size: 20))
+                            .foregroundStyle(contentColor)
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .overlay(Circle().stroke(selected ? OolongTheme.emphasis : .clear, lineWidth: 2))
+                Text(choice.rawValue)
+                    .font(.system(size: 12, weight: selected ? .bold : .regular))
+                    .foregroundStyle(selected ? Color.primary : OolongTheme.secondaryText)
+                    .lineLimit(1)
+                    .padding(.top, 6)
+            }
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Picks the custom theme's colour on a wheel or as a hex code.
+/// Upstream's CustomColorDialog, as a sheet: a ColorPicker plus a hex field
+/// (only ^#([0-9a-fA-F]{0,6})$ while typing, ^#([0-9a-fA-F]{6})$ to finish),
+/// 完成 saves it and selects 自定义，取消 drops it.
+private struct CustomColorSheet: View {
+    @ObservedObject private var settings = SettingsStore.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draft: Color
+    @State private var hexText: String
+
+    init() {
+        let saved = SettingsStore.shared.customAccentHex.flatMap { Color(hex: $0) } ?? AccentChoice.blue.color
+        _draft = State(initialValue: saved)
+        _hexText = State(initialValue: saved.toHex())
+    }
+
+    /// The hex is complete: only then does 完成 enable.
+    private var isValidHex: Bool {
+        hexText.range(of: "^#([0-9a-fA-F]{6})$", options: .regularExpression) != nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    // Color is not Equatable, so the picker cannot drive an
+                    // onChange: the binding keeps the hex text in step instead.
+                    ColorPicker("颜色", selection: Binding(
+                        get: { draft },
+                        set: { draft = $0; hexText = $0.toHex() }
+                    ))
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(draft)
+                            .frame(width: 44, height: 44)
+                            .overlay(Circle().stroke(OolongTheme.separator, lineWidth: 1))
+                        TextField("#RRGGBB", text: $hexText)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .onChange(of: hexText) { text in
+                                let filtered = Self.filterHex(text)
+                                if filtered != text {
+                                    hexText = filtered
+                                    return
+                                }
+                                if let color = Color(hex: text) {
+                                    draft = color
+                                }
+                            }
+                    }
+                } footer: {
+                    Text("保存后，主题色会用这个自定义颜色。")
+                }
+            }
+            .navigationTitle("自定义颜色")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        settings.customAccentHex = draft.toHex()
+                        settings.accentName = AccentChoice.custom.rawValue
+                        dismiss()
+                    }
+                    .disabled(!isValidHex)
+                }
+            }
+        }
+    }
+
+    /// Keeps only a leading # and up to six hex digits, like upstream's
+    /// ^#([0-9a-fA-F]{0,6})$ filter while typing.
+    private static func filterHex(_ text: String) -> String {
+        let digits = String(text.filter { $0.isHexDigit }.prefix(6))
+        if digits.isEmpty && text.isEmpty { return "" }
+        return "#" + digits
+    }
+}
+
 
 // MARK: - 浏览
 
@@ -170,6 +565,7 @@ struct BrowseSettingsView: View {
         }
         .navigationTitle("浏览")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 }
 
@@ -204,6 +600,7 @@ struct PostSettingsView: View {
         }
         .navigationTitle("发帖与回帖")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 }
 
@@ -271,6 +668,7 @@ struct BlockSettingsView: View {
         }
         .navigationTitle("屏蔽")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 }
 
@@ -377,6 +775,7 @@ struct BlockRuleListView: View {
                 importError = "导入失败"
             }
         }
+        .modifier(PushDepthReporter())
     }
 
     private func refreshExportURL() {
@@ -413,6 +812,7 @@ struct PrivacySettingsView: View {
         }
         .navigationTitle("隐私")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 }
 
@@ -486,6 +886,7 @@ struct SignSettingsView: View {
         }
         .navigationTitle("一键签到")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 
     private func signNow() async {
@@ -543,11 +944,13 @@ struct GeneralSettingsView: View {
         }
         .navigationTitle("通用")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PushDepthReporter())
     }
 }
 
 /// The storage page: how much the caches hold, and clearing them.
 struct StorageSettingsView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var cacheSize: String = "计算中…"
     @State private var showClearConfirm = false
     @State private var cleared = false
@@ -564,7 +967,7 @@ struct StorageSettingsView: View {
                     showClearConfirm = true
                 }
                 if cleared {
-                    Text("已清理").font(.footnote).foregroundStyle(OolongTheme.accentText)
+                    Text("已清理").font(.footnote).foregroundStyle(OolongTheme.emphasis)
                 }
             } footer: {
                 Text("只会清掉下载过的图片，账号和设置不受影响。")
@@ -581,6 +984,7 @@ struct StorageSettingsView: View {
         } message: {
             Text("只会清掉下载过的图片，账号和设置不受影响。")
         }
+        .modifier(PushDepthReporter())
     }
 
     private func measureCache() async {
@@ -643,6 +1047,7 @@ enum CacheCleaner {
 
 /// The accounts on this device: switch between them, add one, or sign one out.
 struct AccountManageView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     @EnvironmentObject private var account: AccountModel
 
     @State private var showLogin = false
@@ -668,12 +1073,12 @@ struct AccountManageView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(session.displayName).font(.headline)
                                     if session.id == account.session?.id {
-                                        Text("当前账号").font(.caption).foregroundStyle(OolongTheme.accentText)
+                                        Text("当前账号").font(.caption).foregroundStyle(OolongTheme.emphasis)
                                     }
                                 }
                                 Spacer()
                                 if session.id == account.session?.id {
-                                    Image(systemName: "checkmark").foregroundStyle(OolongTheme.accentText)
+                                    Image(systemName: "checkmark").foregroundStyle(OolongTheme.emphasis)
                                 }
                             }
                         }
@@ -710,5 +1115,6 @@ struct AccountManageView: View {
             }
             Button("取消", role: .cancel) {}
         }
+        .modifier(PushDepthReporter())
     }
 }

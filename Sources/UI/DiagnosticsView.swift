@@ -4,6 +4,7 @@ import SwiftUI
 /// instead of described from memory. Only failures and key events are kept — the last
 /// 200 — normal requests are not recorded.
 struct DiagnosticsView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var store = DiagnosticsStore.shared
 
     @State private var showClearConfirm = false
@@ -23,8 +24,8 @@ struct DiagnosticsView: View {
                             .font(.caption2)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(OolongTheme.accentSoft, in: Capsule())
-                            .foregroundStyle(OolongTheme.accentText)
+                            .background(OolongTheme.emphasisSoft, in: Capsule())
+                            .foregroundStyle(OolongTheme.emphasis)
                         Text(event.message)
                             .font(.subheadline)
                         Spacer()
@@ -65,5 +66,6 @@ struct DiagnosticsView: View {
             Button("清空", role: .destructive) { withAnimation(OolongMotion.dismiss) { store.clear() } }
             Button("取消", role: .cancel) {}
         }
+        .modifier(PushDepthReporter())
     }
 }

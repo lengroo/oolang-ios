@@ -169,7 +169,7 @@ struct ThreadSummary: Identifiable, Hashable {
         // dimensions (Abstract.proto has no cdn/big/origin or width/height
         // fields), so it renders small and blurry when stretched large.
         // Fall back to the abstracts when the thread sent no media.
-        if !media.isEmpty { return media }
+        if !media.isEmpty { return media.filter { $0.isImage } }
         return abstracts.filter { $0.isImage }
     }
 }

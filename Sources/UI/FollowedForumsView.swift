@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 关注的吧, from c/f/forum/forumGuide, with one-click sign-in from c/c/forum/msign.
 struct FollowedForumsView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     @EnvironmentObject private var account: AccountModel
     @State private var forums: [ForumSummary] = []
     @State private var page = 0
@@ -20,11 +21,11 @@ struct FollowedForumsView: View {
             if let signMessage {
                 Text(signMessage)
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(OolongTheme.accentText)
+                    .foregroundStyle(OolongTheme.emphasis)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                    .background(OolongTheme.emphasisSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                     .transition(.opacity)
                     .contentTransition(.opacity)
             }

@@ -774,7 +774,7 @@ struct ForumHeaderView: View {
 }
 
 /// One thread in the list: author, title, preview, pictures, and the share / reply /
-/// like row — the way upstream draws a forum thread row. The 精 mark is an accent
+/// like row — the way upstream draws a forum thread row. The 精 mark is an emphasis
 /// prefix in the title, not a badge; the view count is gone.
 struct ThreadRowView: View {
     let thread: ThreadSummary
@@ -854,7 +854,7 @@ struct ThreadRowView: View {
                 Spacer()
             }
 
-            // The 精 mark is an accent prefix inside the title, not a badge. The
+            // The 精 mark is an emphasis prefix inside the title, not a badge. The
             // font and line limit wrap the whole concatenation, or the prefix
             // would keep the default body size while the title is 16 bold.
             (
@@ -862,7 +862,7 @@ struct ThreadRowView: View {
             // ternary that must stay a Text for the + concatenation, and the
             // Text-returning foregroundStyle is iOS 17+. foregroundColor returns
             // Text and works on iOS 16.
-            (thread.isGood ? Text("精 ").foregroundColor(OolongTheme.accentText) : Text(""))
+            (thread.isGood ? Text("精 ").foregroundColor(OolongTheme.emphasis) : Text(""))
                 + Text(thread.title.isEmpty ? "（无标题）" : thread.title)
             )
             .font(.system(size: 16, weight: .bold))

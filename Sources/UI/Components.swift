@@ -5,6 +5,7 @@ import SwiftUI
 /// `roundedRect` draws it as a rounded square instead, the way forum avatars look
 /// in the home recent grid upstream.
 struct AvatarView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let url: URL?
     let name: String
     var size: CGFloat = 36
@@ -103,6 +104,7 @@ struct ContentImageView: View {
 /// A forum's name as a chip, used where a thread shows where it comes from.
 /// Neutral now, the way upstream has it: inset background, primary text, 12pt bold.
 struct ForumChip: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let name: String
 
     var body: some View {
@@ -115,9 +117,9 @@ struct ForumChip: View {
     }
 }
 
-/// An unread count as a pill; nothing when there is nothing unread. Upstream's
-/// badges are the emphasis colour (black in light mode, NightBlue in dark mode),
-/// not red.
+/// An unread count as a pill; nothing when there is nothing unread. Red with
+/// white text, the way Nagram draws its tab badges — the accent is for actions,
+/// not for counts.
 struct CountPill: View {
     let count: Int
 
@@ -207,7 +209,7 @@ struct PreviewImageGrid: View {
 /// A neutral tag, such as 置顶 or 精品.
 struct TagBadge: View {
     let text: String
-    var tint: Color = OolongTheme.accentText
+    var tint: Color = OolongTheme.emphasis
 
     var body: some View {
         Text(text)
@@ -241,6 +243,7 @@ struct ErrorBanner: View {
 
 /// A spinner with the app's accent colour.
 struct LoadingRow: View {
+    @ObservedObject private var settings = SettingsStore.shared
     var body: some View {
         HStack {
             Spacer()
@@ -253,6 +256,7 @@ struct LoadingRow: View {
 
 /// A quiet note for a list that has nothing to show yet.
 struct EmptyHint: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let title: String
     var systemImage: String = "tray"
     var detail: String?
@@ -314,6 +318,7 @@ struct StatLabel: View {
 /// The one "load more" every list ends with: a full-width soft button instead of bare
 /// text, so the end of a list looks finished and is easy to hit.
 struct LoadMoreButton: View {
+    @ObservedObject private var settings = SettingsStore.shared
     var label: String = "加载更多"
     let action: () -> Void
 
@@ -335,6 +340,7 @@ struct LoadMoreButton: View {
 /// the list is done. Replaces the manual load-more button on the feed, forum and
 /// thread lists; loading more is automatic when the last row appears.
 struct LoadMoreFooter: View {
+    @ObservedObject private var settings = SettingsStore.shared
     var isLoading: Bool = false
     var errorMessage: String? = nil
     var retry: (() -> Void)? = nil
@@ -371,6 +377,7 @@ struct LoadMoreFooter: View {
 /// selected tab is an emphasis bubble that slides between them. Used by the explore
 /// and message pages (and the forum list's sort tabs).
 struct CapsuleTabRow<T: Hashable>: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let tabs: [T]
     let label: (T) -> String
     @Binding var selection: T

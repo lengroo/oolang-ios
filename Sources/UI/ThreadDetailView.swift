@@ -307,10 +307,10 @@ struct ThreadDetailView: View {
                     if let toast {
                         Text(toast)
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(OolongTheme.accentText)
+                            .foregroundStyle(OolongTheme.emphasis)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                            .background(OolongTheme.emphasisSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                             .padding(.horizontal, OolongTheme.padding)
                             .padding(.vertical, 6)
                             .transition(OolongMotion.swap)
@@ -426,7 +426,7 @@ struct ThreadDetailView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
                     if author.level > 0 {
-                        TagBadge(text: "Lv.\(author.level)", tint: OolongTheme.accentText)
+                        TagBadge(text: "Lv.\(author.level)", tint: OolongTheme.emphasis)
                     }
                 }
                 Text(current.createdDate.relativeDescription)
@@ -532,7 +532,7 @@ struct ThreadDetailView: View {
     private func pillLabel(icon: String, text: String, filled: Bool) -> some View {
         Label(text, systemImage: icon)
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(filled ? OolongTheme.accentText : Color.primary)
+            .foregroundStyle(filled ? OolongTheme.emphasis : Color.primary)
             .padding(.horizontal, 14)
             .frame(height: 36)
             .background(OolongTheme.inset, in: Capsule())
@@ -903,10 +903,10 @@ struct PostCell: View {
                             .font(.system(size: 15, weight: .semibold))
                             .lineLimit(1)
                         if let level = post.author?.level, level > 0 {
-                            TagBadge(text: "Lv.\(level)", tint: OolongTheme.accentText)
+                            TagBadge(text: "Lv.\(level)", tint: OolongTheme.emphasis)
                         }
                         if isOriginalPoster {
-                            TagBadge(text: "楼主", tint: OolongTheme.accentText)
+                            TagBadge(text: "楼主", tint: OolongTheme.emphasis)
                         }
                     }
                 }

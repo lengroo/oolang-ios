@@ -4,6 +4,7 @@ import SwiftUI
 /// floor, or look at the reports against it. The Android app keeps these under 吧务; the same three
 /// calls are behind them.
 struct ModerationPanel: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let forumName: String
     let forumId: Int64
     let threadId: Int64
@@ -79,7 +80,7 @@ struct ModerationPanel: View {
                     Section {
                         Text(notice)
                             .font(.footnote)
-                            .foregroundStyle(OolongTheme.accentText)
+                            .foregroundStyle(OolongTheme.emphasis)
                     }
                     .transition(.opacity)
                 }

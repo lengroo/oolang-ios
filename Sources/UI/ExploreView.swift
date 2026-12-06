@@ -72,10 +72,10 @@ struct ExploreView: View {
                     Section {
                         Text(toast)
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(OolongTheme.accentText)
+                            .foregroundStyle(OolongTheme.emphasis)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .background(OolongTheme.accentSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
+                            .background(OolongTheme.emphasisSoft, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
                     .listRowBackground(Color.clear)

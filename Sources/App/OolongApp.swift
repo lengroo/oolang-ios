@@ -9,6 +9,7 @@ struct OolongApp: App {
     init() {
         DiagnosticsStore.installUncaughtExceptionHandler()
         NetworkStatus.shared.start()
+        FrameRateManager.shared.apply()
     }
 
     var body: some Scene {
@@ -115,7 +116,7 @@ struct RootView: View {
 
             // Nagram-iOS style (NextAlone/Nagram-iOS, from its look — its UIKit
             // code cannot be dropped into this SwiftUI app): a glass pill with a
-            // thin border, the selected tab in accent blue with no bubble behind
+            // thin border, the selected tab in the emphasis colour with no bubble behind
             // it, and a matching glass search circle.
             HStack(spacing: 8) {
                 HStack(spacing: 2) {
@@ -218,7 +219,7 @@ struct RootView: View {
                     .font(.system(size: 10, weight: active ? .semibold : .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? OolongTheme.accent : Color.primary)
+            .foregroundStyle(active ? OolongTheme.emphasis : OolongTheme.secondaryText)
             .padding(.horizontal, 12)
             .frame(height: 56)
         }

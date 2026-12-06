@@ -5,6 +5,7 @@ import SwiftUI
 /// `onClose` is set when the page is opened from the floating search button instead of a
 /// tab: it adds a close button, since there is no tab to go back to.
 struct SearchView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     var onClose: (() -> Void)? = nil
     enum Kind: String, CaseIterable {
         case thread = "帖子"

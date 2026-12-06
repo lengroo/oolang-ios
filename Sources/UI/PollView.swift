@@ -128,7 +128,7 @@ struct PollView: View {
                     }
                 } else if isSelected {
                     RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous)
-                        .fill(OolongTheme.accentSoft)
+                        .fill(OolongTheme.emphasisSoft)
                 }
             }
         }

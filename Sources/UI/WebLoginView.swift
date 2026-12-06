@@ -5,6 +5,7 @@ import WebKit
 /// the moment it is logged in. When the page goes on to Tieba, the cookies are read out of the
 /// same session and the app takes over without the page first showing Tieba.
 struct WebLoginView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     @EnvironmentObject private var account: AccountModel
     @Environment(\.dismiss) private var dismiss
 

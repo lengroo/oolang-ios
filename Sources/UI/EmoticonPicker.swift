@@ -3,6 +3,7 @@ import SwiftUI
 /// The emoticon sheet a reply can pull up: the pictures Tieba keeps for image_emoticonN, tapped to
 /// drop that token into the text.
 struct EmoticonPicker: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let onPick: (String) -> Void
 
     @ObservedObject private var store = EmoticonStore.shared

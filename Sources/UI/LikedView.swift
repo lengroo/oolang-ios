@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The threads and replies the user liked, latest first.
 struct LikedView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     enum Mode: String, CaseIterable, Identifiable {
         case threads = "帖子"
         case replies = "回复"

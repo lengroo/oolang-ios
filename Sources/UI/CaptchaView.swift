@@ -7,6 +7,7 @@ import WebKit
 /// sends the post again with it. The caller owns dismissal: onPassed and onCancel both run
 /// in the parent, which clears the state that presented this view.
 struct CaptchaView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let challenge: CaptchaChallenge
     let onPassed: (String) -> Void
     let onCancel: () -> Void

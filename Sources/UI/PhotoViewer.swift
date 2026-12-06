@@ -52,6 +52,15 @@ final class RemoteImageLoader: ObservableObject {
     private var task: Task<Void, Never>?
     private var current: URL?
 
+    /// A stalled download must fail instead of spinning forever: the shared
+    /// session waits 60s for more data, so a hung connection holds the
+    /// spinner for a minute before the failed mark shows.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        return URLSession(configuration: config)
+    }()
+
     /// Loads the picture at url, unless it is already the one loading. A failed load can be
     /// asked for again with force, which is how a tap on the failed mark retries.
     func load(_ url: URL?, force: Bool = false) {
@@ -70,7 +79,7 @@ final class RemoteImageLoader: ObservableObject {
         failed = false
         task = Task { [weak self] in
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
+                let (data, _) = try await Self.session.data(from: url)
                 if Task.isCancelled { return }
                 guard let decoded = UIImage(data: data) else {
                     await MainActor.run { self?.failed = true }
@@ -127,7 +136,7 @@ struct PhotoImage: View {
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
-            } else if loader.failed {
+            } else if loader.failed || url == nil {
                 Color(uiColor: .tertiarySystemFill)
                     .overlay(
                         Image(systemName: "photo")

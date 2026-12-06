@@ -4,6 +4,7 @@ import SwiftUI
 /// row opens that user's profile. Upstream: UserFollowsPage.
 /// c/u/follow/followList for follows, c/u/fans/page for fans.
 struct UserFollowsView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let uid: Int64
     @State private var showingFans: Bool
 
@@ -109,10 +110,10 @@ struct UserFollowsView: View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(active ? .semibold : .regular))
-                .foregroundStyle(active ? OolongTheme.accentText : OolongTheme.secondaryText)
+                .foregroundStyle(active ? OolongTheme.emphasis : OolongTheme.secondaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-                .background(active ? OolongTheme.accentSoft : Color.clear, in: Capsule())
+                .background(active ? OolongTheme.emphasisSoft : Color.clear, in: Capsule())
         }
         .buttonStyle(PressButtonStyle(scale: 0.95))
     }

@@ -3,6 +3,7 @@ import SwiftUI
 /// A user's page: who they are, what they posted, and following them — c/u/user/profile and
 /// c/u/feed/userpost.
 struct UserProfileView: View {
+    @ObservedObject private var settings = SettingsStore.shared
     let uid: Int64
 
     @EnvironmentObject private var account: AccountModel
