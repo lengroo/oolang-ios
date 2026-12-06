@@ -20,6 +20,13 @@ struct ForumHomeView: View {
     @State private var signMessage: String?
     @State private var path: [String] = []
     @State private var confirmUnfollow: ForumSummary?
+    /// The forum a long-press picked, for the pin/copy/unfollow menu: the menu
+    /// itself cannot live on a grid cell inside a List row (the row shows one
+    /// shared menu, the first cell's), so the long press only remembers the
+    /// forum and a dialog offers the actions.
+    @State private var contextForum: ForumSummary?
+    /// The recent a long-press picked, for its delete menu (same List-row reason).
+    @State private var contextRecent: VisitedForum?
     /// A Tieba link found on the clipboard, offered as a banner until opened or dismissed.
     @State private var clipboardLink: DeepLink?
     /// The thread a clipboard or deep link asked for, fetched by id before it can open.
@@ -155,6 +162,38 @@ struct ForumHomeView: View {
                 }
                 Button("再想想", role: .cancel) { confirmUnfollow = nil }
             }
+            .confirmationDialog(
+                contextForum.map { "\($0.name)吧" } ?? "",
+                isPresented: Binding(get: { contextForum != nil }, set: { if !$0 { contextForum = nil } })
+            ) {
+                if let forum = contextForum {
+                    Button(settings.pinnedForumIds.contains(forum.id) ? "取消置顶" : "置顶") {
+                        togglePin(forum)
+                    }
+                    Button("复制吧名") {
+                        UIPasteboard.general.string = forum.name
+                    }
+                    Button("取消关注", role: .destructive) {
+                        // The unfollow confirmation is a second dialog: hand
+                        // it to the next run-loop turn or it is dropped while
+                        // this one is still dismissing.
+                        Task { @MainActor in confirmUnfollow = forum }
+                    }
+                    Button("取消", role: .cancel) { contextForum = nil }
+                }
+            }
+            .confirmationDialog(
+                contextRecent.map { "\($0.name)" } ?? "",
+                isPresented: Binding(get: { contextRecent != nil }, set: { if !$0 { contextRecent = nil } })
+            ) {
+                if let recent = contextRecent {
+                    Button("从最近逛过删除", role: .destructive) {
+                        recents.removeAll { $0.name == recent.name }
+                        ForumRecents.save(recents)
+                    }
+                    Button("取消", role: .cancel) { contextRecent = nil }
+                }
+            }
             .refreshable {
                 await loadFollowed(force: true)
             }
@@ -276,13 +315,7 @@ struct ForumHomeView: View {
                             forum: forum,
                             pinned: settings.pinnedForumIds.contains(forum.id),
                             onOpen: { open(forum.name, avatar: forum.avatar) },
-                            onTogglePin: { togglePin(forum) },
-                            onUnfollow: {
-                                // Presenting the confirmation from a context-menu
-                                // action is dropped while the menu is still
-                                // dismissing, so hand it to the next run-loop turn.
-                                Task { @MainActor in confirmUnfollow = forum }
-                            }
+                            onLongPress: { contextForum = forum }
                         )
                     }
                 }
@@ -402,14 +435,7 @@ struct ForumHomeView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                recents.removeAll { $0.name == recent.name }
-                                ForumRecents.save(recents)
-                            } label: {
-                                Label("从最近逛过删除", systemImage: "trash")
-                            }
-                        }
+                        .onLongPressGesture { contextRecent = recent }
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -596,8 +622,10 @@ struct FollowedForumGridCell: View {
     let forum: ForumSummary
     var pinned: Bool = false
     let onOpen: () -> Void
-    let onTogglePin: () -> Void
-    let onUnfollow: () -> Void
+    /// The cell only remembers which forum was long-pressed; the menu itself
+    /// lives on the home view, because a context menu on a grid cell inside a
+    /// List row resolves to the row's single shared menu (the first cell's).
+    let onLongPress: () -> Void
 
     // Observes the theme: the accent tokens read SettingsStore, and a row
     // that does not observe it keeps the old accent after a theme switch
@@ -638,23 +666,7 @@ struct FollowedForumGridCell: View {
             .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                onTogglePin()
-            } label: {
-                Label(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin")
-            }
-            Button {
-                UIPasteboard.general.string = forum.name
-            } label: {
-                Label("复制吧名", systemImage: "doc.on.doc")
-            }
-            Button(role: .destructive) {
-                onUnfollow()
-            } label: {
-                Label("取消关注", systemImage: "star.slash")
-            }
-        }
+        .onLongPressGesture { onLongPress() }
     }
 }
 

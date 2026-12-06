@@ -91,6 +91,9 @@ final class RemoteImageLoader: ObservableObject {
 struct PhotoImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
+    /// Reports the picture once it has loaded, so the viewer can tell a long
+    /// picture from its real proportions (the protocol often carries no size).
+    var onLoaded: ((UIImage) -> Void)? = nil
 
     @StateObject private var loader = RemoteImageLoader()
     @Environment(\.colorScheme) private var colorScheme
@@ -156,6 +159,9 @@ struct PhotoImage: View {
         }
         .onChange(of: asked) { value in
             if value { loader.load(url) }
+        }
+        .onChange(of: loader.image != nil) { loaded in
+            if loaded, let image = loader.image { onLoaded?(image) }
         }
     }
 }
@@ -475,8 +481,19 @@ struct PhotoViewer: View {
 struct PhotoPage: View {
     let content: RichContent
     @Binding var zoomed: Bool
+    /// The picture's real size once loaded, in points: the decoded width and
+    /// height are often 0, so without this a long picture looks ordinary and
+    /// opens whole-scaled instead of from the top.
+    @State private var loadedSize: CGSize?
 
+    /// A long picture opens filling the width from the top and scrolls down,
+    /// the way upstream's viewer does: the server's own long flag, or the
+    /// picture's real proportions (decoded size first, loaded size as fallback).
     private var isLong: Bool {
+        if content.isLongPic { return true }
+        if let size = loadedSize, size.width > 0 {
+            return size.height / size.width > 2.5
+        }
         guard content.width > 0, content.height > 0 else { return false }
         return Double(content.height) / Double(content.width) > 2.5
     }
@@ -486,11 +503,11 @@ struct PhotoPage: View {
             if isLong {
                 // A long picture is taller than the screen: fit it to the width and let it scroll.
                 ScrollView(.vertical, showsIndicators: true) {
-                    PhotoImage(url: content.imageURL, contentMode: .fit)
+                    PhotoImage(url: content.imageURL, contentMode: .fit, onLoaded: { image in loadedSize = image.size })
                         .frame(maxWidth: .infinity)
                 }
             } else {
-                ZoomableImage(url: content.imageURL, zoomed: $zoomed)
+                ZoomableImage(url: content.imageURL, zoomed: $zoomed, onLoaded: { image in loadedSize = image.size })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -501,6 +518,7 @@ struct PhotoPage: View {
 struct ZoomableImage: View {
     let url: URL?
     @Binding var zoomed: Bool
+    var onLoaded: ((UIImage) -> Void)? = nil
 
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
@@ -523,7 +541,7 @@ struct ZoomableImage: View {
     /// viewer's page swipe. (The image reloads from the shared cache if the branch swaps,
     /// so zooming in or out shows no flicker.)
     private var page: some View {
-        PhotoImage(url: url, contentMode: .fit)
+        PhotoImage(url: url, contentMode: .fit, onLoaded: onLoaded)
             .scaleEffect(scale)
             .offset(offset)
             .gesture(

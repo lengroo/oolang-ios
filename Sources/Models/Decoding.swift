@@ -60,6 +60,7 @@ enum PbDecode {
         var cdnSrc = ""
         var bigCdnSrc = ""
         var originSrc = ""
+        var isLongPic = false
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
             case (1, .varint): type = Int(reader.readInt32())
@@ -72,13 +73,14 @@ enum PbDecode {
             case (18, .varint): width = Int(reader.readUInt32())
             case (19, .varint): height = Int(reader.readUInt32())
             case (25, .lengthDelimited): originSrc = reader.readString()
+            case (34, .varint): isLongPic = reader.readUInt32() == 1
             default: reader.skip(tag.wire)
             }
         }
         return RichContent(
             type: type, text: text, link: link, src: src, bigSrc: bigSrc,
             width: width, height: height,
-            cdnSrc: cdnSrc, bigCdnSrc: bigCdnSrc, originSrc: originSrc
+            cdnSrc: cdnSrc, bigCdnSrc: bigCdnSrc, originSrc: originSrc, isLongPic: isLongPic
         )
     }
 
@@ -90,6 +92,7 @@ enum PbDecode {
         var big = ""
         var src = ""
         var origin = ""
+        var isLongPic = false
         var width = 0
         var height = 0
         while let tag = reader.nextTag() {
@@ -101,6 +104,7 @@ enum PbDecode {
             case (10, .varint): width = Int(reader.readUInt32())
             case (11, .varint): height = Int(reader.readUInt32())
             case (15, .lengthDelimited): origin = reader.readString()
+            case (19, .varint): isLongPic = reader.readUInt32() == 1
             default: reader.skip(tag.wire)
             }
         }
@@ -108,7 +112,7 @@ enum PbDecode {
             type: type, text: "", link: "",
             src: src.isEmpty ? small : src,
             bigSrc: big, width: width, height: height,
-            originSrc: origin
+            originSrc: origin, isLongPic: isLongPic
         )
     }
 

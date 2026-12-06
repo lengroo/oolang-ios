@@ -91,6 +91,8 @@ struct FollowedForumsView: View {
         }
         .refreshable { await reload() }
         .task { await reload() }
+
+        .modifier(PushDepthReporter())
     }
 
     private func reload() async {

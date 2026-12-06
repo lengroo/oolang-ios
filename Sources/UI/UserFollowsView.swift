@@ -87,6 +87,8 @@ struct UserFollowsView: View {
             errorMessage = nil
             if shown.isEmpty { Task { await loadMore() } }
         }
+
+        .modifier(PushDepthReporter())
     }
 
     // MARK: - Segmented control

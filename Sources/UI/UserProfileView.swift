@@ -190,6 +190,8 @@ struct UserProfileView: View {
         .task { await reload() }
         .onChange(of: threads) { _ in Task { await reload() } }
         .sheet(isPresented: $showLogin) { WebLoginView().environmentObject(account) }
+
+        .modifier(PushDepthReporter())
     }
 
     private func reload() async {

@@ -55,6 +55,8 @@ struct BlackListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
         .task { await reload() }
+
+        .modifier(PushDepthReporter())
     }
 
     private func reload() async {

@@ -363,6 +363,8 @@ struct ForumThreadListView: View {
             ForumSortStore.save(sortType, for: forumName)
             Task { await reload() }
         }
+
+        .modifier(PushDepthReporter())
     }
 
     /// The pinned threads, kept out of the main list. Blocked ones are removed like the rest.

@@ -78,6 +78,8 @@ struct SubPostsView: View {
         .fullScreenCover(item: $viewerRequest) { request in
             PhotoViewer(images: request.images, startIndex: request.startIndex)
         }
+
+        .modifier(PushDepthReporter())
     }
 
     private func reload() async {

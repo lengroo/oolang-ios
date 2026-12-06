@@ -62,5 +62,7 @@ struct SettingsView: View {
         .sheet(isPresented: $showLogin) {
             WebLoginView().environmentObject(account)
         }
+
+        .modifier(PushDepthReporter())
     }
 }

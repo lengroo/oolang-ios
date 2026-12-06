@@ -353,9 +353,12 @@ extension PbDecode {
             switch (tag.field, tag.wire) {
             case (1, .varint): id = Int64(reader.readUInt64())
             case (2, .lengthDelimited): name = reader.readString()
-            case (3, .varint): discuss = Int(reader.readUInt64())
-            case (4, .lengthDelimited): description = reader.readString()
-            case (5, .lengthDelimited): picture = reader.readString()
+            // RecommendTopicList: 3 is `type`, 4 is discussNum, 5 is `tag`,
+            // 6 is topicDesc, 7 is topicPic. The old code read the count from
+            // field 3 (the type, usually 0), so every hot topic showed 0 讨论.
+            case (4, .varint): discuss = Int(reader.readUInt64())
+            case (6, .lengthDelimited): description = reader.readString()
+            case (7, .lengthDelimited): picture = reader.readString()
             default: reader.skip(tag.wire)
             }
         }

@@ -81,6 +81,15 @@ final class Router: ObservableObject {
     /// How many pages each tab has pushed (0 = the tab page itself), so the
     /// floating bar can hide once a tab leaves its root page.
     @Published var tabDepths: [Int: Int] = [:]
+    /// Pages pushed without going through a bound path
+    /// (navigationDestination(isPresented:) and old-style NavigationLinks never
+    /// change the path): each such page reports itself here on appear and
+    /// leaves on disappear, so the floating bar hides while any page is open.
+    /// A set, not a count, so a page that appears twice cannot unbalance it.
+    @Published var openPushes: Set<UUID> = []
+
+    func pushOpened(_ id: UUID) { openPushes.insert(id) }
+    func pushClosed(_ id: UUID) { openPushes.remove(id) }
     /// Tapping the tab that is already selected: the tab that was tapped and a
     /// counter that ticks each time, so the current feed can reload on it.
     @Published var reselectCount = 0
@@ -104,5 +113,20 @@ final class Router: ObservableObject {
         case .user:
             selectedTab = 3
         }
+    }
+}
+
+/// Reports a pushed page to the router: attach to a pushed page's root, and
+/// the floating bar hides while the page is open. Pages pushed through a bound
+/// path are already counted in tabDepths; this covers the ones pushed through
+/// navigationDestination(isPresented:) or an old-style NavigationLink, which
+/// never change the path.
+struct PushDepthReporter: ViewModifier {
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { Router.shared.pushOpened(id) }
+            .onDisappear { Router.shared.pushClosed(id) }
     }
 }

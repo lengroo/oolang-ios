@@ -44,7 +44,7 @@ struct RootView: View {
     /// The floating bar only shows on a tab page: when the selected tab has
     /// pushed a page, the bar slides away. Each tab reports its pushed depth
     /// into router.tabDepths.
-    private var showBar: Bool { (router.tabDepths[tab] ?? 0) == 0 }
+    private var showBar: Bool { (router.tabDepths[tab] ?? 0) == 0 && router.openPushes.isEmpty }
 
     private var tabs: [(index: Int, label: String, systemImage: String)] {
         var list: [(index: Int, label: String, systemImage: String)] = [(0, "首页", "house")]
@@ -132,18 +132,20 @@ struct RootView: View {
                 // labels wrap to two lines mid-switch.
                 .animation(nil, value: tab)
 
-                Button {
-                    showSearch = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 64, height: 64)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                if !settings.searchAtTop {
+                    Button {
+                        showSearch = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 64, height: 64)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                    }
+                    .accessibilityLabel("搜索")
                 }
-                .accessibilityLabel("搜索")
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 6)

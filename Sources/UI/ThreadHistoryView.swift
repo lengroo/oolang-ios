@@ -59,5 +59,7 @@ struct ThreadHistoryView: View {
             }
             Button("取消", role: .cancel) {}
         }
+
+        .modifier(PushDepthReporter())
     }
 }

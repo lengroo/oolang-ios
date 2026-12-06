@@ -121,6 +121,8 @@ struct TopicDetailView: View {
             }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
+
+        .modifier(PushDepthReporter())
     }
 
     private func reload() async {

@@ -263,6 +263,8 @@ struct ThreadDetailView: View {
                 SubPostsView(threadId: current.id, forumId: forumId, post: floor)
             }
         }
+
+        .modifier(PushDepthReporter())
     }
 
     private var scrollContent: some View {

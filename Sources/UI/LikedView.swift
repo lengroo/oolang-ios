@@ -111,6 +111,8 @@ struct LikedView: View {
             }
         }
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
+
+        .modifier(PushDepthReporter())
     }
 
     /// One reply the user liked, under the thread it was made in.

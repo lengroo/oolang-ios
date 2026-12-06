@@ -140,6 +140,15 @@ struct PreviewImageGrid: View {
     let images: [RichContent]
     var onOpen: ((Int) -> Void)?
 
+    /// Whether a preview picture is long: the server's own flag, or its
+    /// decoded proportions. Long pictures keep the square crop in the grid;
+    /// anything else scales proportionally (see the cell below).
+    private func isLong(_ content: RichContent) -> Bool {
+        if content.isLongPic { return true }
+        guard content.width > 0, content.height > 0 else { return false }
+        return Double(content.height) / Double(content.width) > 2.5
+    }
+
     var body: some View {
         if images.count == 1, let first = images.first {
             ContentImageView(content: first, siblings: images, fullWidth: true, onOpen: onOpen)
@@ -150,7 +159,11 @@ struct PreviewImageGrid: View {
             // from the content's ideal size, and a picture's natural size can
             // inflate a cell past its column so it overlaps its neighbour.
             // Upstream is a Row of equal weights; the HStack hands each cell
-            // an equal share, and aspectRatio(1) keeps it square.
+            // an equal share, and aspectRatio(1) keeps the cell square. The
+            // picture inside is not forced into that square: a non-long one
+            // scales proportionally, whole and undistorted, and only a long
+            // one keeps the square crop (scaled to fit, it would be a thin
+            // unreadable strip).
             HStack(spacing: 4) {
                 ForEach(shown.indices, id: \.self) { index in
                     // A Button, not a bare tap area: the cell sits inside the row's
@@ -164,8 +177,8 @@ struct PreviewImageGrid: View {
                         onOpen?(index)
                     } label: {
                         ZStack {
-                            PhotoImage(url: shown[index].imageURL)
-                                .aspectRatio(1, contentMode: .fill)
+                            PhotoImage(url: shown[index].imageURL, contentMode: isLong(shown[index]) ? .fill : .fit)
+                                .aspectRatio(1, contentMode: isLong(shown[index]) ? .fill : .fit)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .clipped()
                             if index == 2, images.count > 3 {

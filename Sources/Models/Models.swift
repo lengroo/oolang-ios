@@ -63,6 +63,9 @@ struct RichContent: Identifiable, Hashable {
     var cdnSrc: String = ""
     var bigCdnSrc: String = ""
     var originSrc: String = ""
+    /// The server's own long-picture flag (PbContent 34 / Media 19): a picture
+    /// the server already knows is far taller than wide.
+    var isLongPic: Bool = false""
 
     /// Types the client renders as an image rather than text.
     var isImage: Bool { imageURL != nil }
