@@ -4,16 +4,27 @@ import AVFoundation
 import Photos
 
 /// A video as a card shows it: the cover with a play mark and the length.
+/// Full width for a landscape video; a portrait one takes 60% of the width
+/// and no more than 4:3 tall, the way upstream's VideoCover does.
 struct VideoCard: View {
     let video: TiebaVideo
-    var maxWidth: CGFloat = 240
     let onOpen: () -> Void
+    /// The card's width, measured once the row lays out.
+    @State private var width: CGFloat = 0
+
+    /// The card's width: the whole row for landscape, 60% of it for portrait.
+    private var cardWidth: CGFloat { video.aspect >= 1 ? width : width * 0.6 }
+    /// The card's height: width over aspect, capped at 4:3 tall for portrait.
+    private var cardHeight: CGFloat {
+        guard width > 0 else { return 146.25 }
+        return video.aspect >= 1 ? cardWidth / video.aspect : min(cardWidth / video.aspect, cardWidth * 4 / 3)
+    }
 
     var body: some View {
         Button(action: onOpen) {
             ZStack {
                 PhotoImage(url: video.thumbnailURL)
-                    .frame(width: maxWidth, height: maxWidth * 9 / 16)
+                    .frame(width: cardWidth, height: cardHeight)
                     .clipped()
 
                 Circle()
@@ -37,11 +48,25 @@ struct VideoCard: View {
                         .padding(6)
                 }
             }
-            .frame(width: maxWidth, height: maxWidth * 9 / 16)
+            .frame(width: cardWidth, height: cardHeight)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(PressButtonStyle(scale: 0.985))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: cardHeight)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: VideoCardWidthKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(VideoCardWidthKey.self) { width = $0 }
     }
+}
+
+/// The width a video card's row gives it, so the card can size from its aspect.
+private struct VideoCardWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// The video viewer: plays with AVPlayer, shows a scrubber and the length, saves the file to the

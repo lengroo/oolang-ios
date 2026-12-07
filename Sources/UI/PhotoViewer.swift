@@ -78,6 +78,16 @@ final class RemoteImageLoader: ObservableObject {
         image = nil
         failed = false
         task = Task { [weak self] in
+            // A picture a saved thread holds comes from disk, not the network,
+            // so a saved thread reads offline.
+            if let local = OfflineStore.shared.localImageURL(for: url),
+               let data = try? Data(contentsOf: local),
+               let decoded = UIImage(data: data) {
+                if Task.isCancelled { return }
+                RemoteImageCache.shared.store(decoded, for: url)
+                await MainActor.run { self?.image = decoded }
+                return
+            }
             do {
                 let (data, _) = try await Self.session.data(from: url)
                 if Task.isCancelled { return }
@@ -209,7 +219,8 @@ struct ViewerRequest: Identifiable {
 
 /// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
 /// long pictures scroll as a whole, and the current one saves to the photo library.
-/// Close with the × button.
+/// Close with the × button, or drag the picture down: it follows the finger, shrinks
+/// and fades, and lets go past 96 pt (or flung down fast) to close, the way upstream does.
 ///
 /// The pager is a hand-rolled horizontal strip, not TabView(.page): the TabView's pages
 /// stayed black on the first presentation (the viewer opened empty and only later opens
@@ -227,6 +238,19 @@ struct PhotoViewer: View {
     @State private var index: Int
     @State private var dragX: CGFloat = 0
     @State private var zoomed = false
+    /// How far a drag down has carried the picture toward closing the viewer.
+    @State private var dismissOffset: CGSize = .zero
+    /// Whether a drag down has committed to closing (clearly downward).
+    @State private var dismissActive = false
+    /// True once a close has started, so a second release cannot close twice.
+    @State private var dismissClosing = false
+    /// Whether the drag has already crossed the close threshold, so the
+    /// haptic at the threshold plays once per crossing.
+    @State private var dismissPastThreshold = false
+    /// Whether the long picture showing (if any) is at its top: a drag down
+    /// only closes when it is, so scrolling a long picture back up never
+    /// closes the viewer.
+    @State private var longAtTop = true
     /// The next thread page to fetch replies' pictures from, and whether there are
     /// no more pages (or a fetch is already running).
     @State private var nextReplyPage = 1
@@ -293,36 +317,46 @@ struct PhotoViewer: View {
 
     var body: some View {
         GeometryReader { proxy in
+            // How far down the drag-to-close has carried the picture: it shrinks
+            // up to 45% and the black fades, the way upstream's viewer does.
+            let dragDown = max(0, dismissOffset.height)
+            let dismissScale = 1 - min(dragDown / proxy.size.height, 1) * 0.45
+            let dismissFade = min(abs(dismissOffset.height) / (proxy.size.height * 0.5), 1)
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color.black.opacity(1 - dismissFade).ignoresSafeArea()
 
-                if images.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 28, weight: .light))
-                            .foregroundStyle(.white.opacity(0.6))
-                        Text("没有可查看的图片")
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
-                } else {
-                    LazyHStack(spacing: 0) {
-                        ForEach(Array(images.enumerated()), id: \.offset) { offset, content in
-                            PhotoPage(content: content, zoomed: $zoomed)
-                                .frame(width: proxy.size.width, height: proxy.size.height)
+                Group {
+                    if images.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "photo")
+                                .font(.system(size: 28, weight: .light))
+                                .foregroundStyle(.white.opacity(0.6))
+                            Text("没有可查看的图片")
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.7))
                         }
+                    } else {
+                        LazyHStack(spacing: 0) {
+                            ForEach(Array(images.enumerated()), id: \.offset) { offset, content in
+                                PhotoPage(content: content, zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop)
+                                    .frame(width: proxy.size.width, height: proxy.size.height)
+                            }
+                        }
+                        .offset(x: -CGFloat(index) * proxy.size.width + dragX)
+                        .ignoresSafeArea()
                     }
-                    .offset(x: -CGFloat(index) * proxy.size.width + dragX)
-                    .ignoresSafeArea()
-                }
 
-                VStack {
-                    topBar
-                    Spacer()
-                    bottomBar
+                    VStack {
+                        topBar
+                        Spacer()
+                        bottomBar
+                    }
                 }
+                .offset(dismissOffset)
+                .scaleEffect(dismissScale, anchor: .center)
             }
             .simultaneousGesture(pageDrag(width: proxy.size.width))
+            .simultaneousGesture(dismissGesture(height: proxy.size.height))
             .overlay(alignment: .center) {
                 if let notice {
                     Text(notice)
@@ -381,6 +415,63 @@ struct PhotoViewer: View {
                 withAnimation(OolongMotion.page) {
                     index = next
                     dragX = 0
+                }
+            }
+    }
+
+    /// Drag down to close, the way upstream's viewer does: a clearly downward drag
+    /// carries the picture with the finger (shrinking it, fading the black) and,
+    /// let go past 96 pt or flung down fast, closes; otherwise it springs back.
+    /// Horizontal drags belong to the pager and upward drags to the long picture's
+    /// scroll, so those never start a close; a long picture scrolled down blocks
+    /// it until it is back at the top, and zooming cancels it.
+    private func dismissGesture(height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                if zoomed || dismissClosing || images.isEmpty {
+                    if dismissActive {
+                        dismissActive = false
+                        withAnimation(OolongMotion.settle) { dismissOffset = .zero }
+                    }
+                    return
+                }
+                let t = value.translation
+                if dismissActive {
+                    dismissOffset = t
+                    if t.height > 96, !dismissPastThreshold {
+                        dismissPastThreshold = true
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } else if t.height <= 96 {
+                        dismissPastThreshold = false
+                    }
+                    return
+                }
+                guard longAtTop else { return }
+                guard t.height > 10, abs(t.height) > abs(t.width) * 1.5 else { return }
+                dismissActive = true
+                dismissOffset = t
+            }
+            .onEnded { value in
+                guard dismissActive else { return }
+                dismissActive = false
+                dismissPastThreshold = false
+                let t = value.translation
+                // How fast the finger was moving when it let go, from where the drag
+                // would have ended: upstream closes on a downward fling over 900 pt/s.
+                let velocityY = (value.predictedEndTranslation.height - t.height) * 4
+                if t.height > 96 || velocityY > 900 {
+                    dismissClosing = true
+                    withAnimation(OolongMotion.dismiss) {
+                        dismissOffset = CGSize(width: t.width, height: height)
+                    }
+                    Task {
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        dismiss()
+                    }
+                } else {
+                    withAnimation(OolongMotion.settle) {
+                        dismissOffset = .zero
+                    }
                 }
             }
     }
@@ -490,21 +581,33 @@ struct PhotoViewer: View {
 struct PhotoPage: View {
     let content: RichContent
     @Binding var zoomed: Bool
+    /// The viewer's size: a picture is long when, shown across this width, it is
+    /// taller than this height — upstream's TallReadMode rule, not a fixed ratio.
+    let containerSize: CGSize
+    /// Whether the long picture's scroll (when this page is one) is at its top.
+    /// Written by the page showing, read by the viewer's drag-to-close.
+    @Binding var scrollAtTop: Bool
     /// The picture's real size once loaded, in points: the decoded width and
     /// height are often 0, so without this a long picture looks ordinary and
     /// opens whole-scaled instead of from the top.
     @State private var loadedSize: CGSize?
+    /// The top of the long picture's scroll content, in the scroll view's own
+    /// coordinates: 0 at the top, negative once scrolled down.
+    @State private var scrollMinY: CGFloat = 0
 
     /// A long picture opens filling the width from the top and scrolls down,
     /// the way upstream's viewer does: the server's own long flag, or the
-    /// picture's real proportions (decoded size first, loaded size as fallback).
+    /// picture's real proportions (decoded size first, loaded size as fallback)
+    /// taller than the screen is wide — a picture is long when, shown across
+    /// the screen, it runs past the bottom, so it needs reading down.
     private var isLong: Bool {
         if content.isLongPic { return true }
+        let threshold = containerSize.width > 0 ? containerSize.height / containerSize.width : 2.5
         if let size = loadedSize, size.width > 0 {
-            return size.height / size.width > 2.5
+            return size.height / size.width > threshold
         }
         guard content.width > 0, content.height > 0 else { return false }
-        return Double(content.height) / Double(content.width) > 2.5
+        return Double(content.height) / Double(content.width) > threshold
     }
 
     var body: some View {
@@ -514,13 +617,31 @@ struct PhotoPage: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     PhotoImage(url: content.imageURL, contentMode: .fit, onLoaded: { image in loadedSize = image.size })
                         .frame(maxWidth: .infinity)
+                        .background(
+                            GeometryReader { proxy in
+                                Color.clear.preference(key: ScrollTopKey.self, value: proxy.frame(in: .named("photoScroll")).minY)
+                            }
+                        )
                 }
+                .coordinateSpace(name: "photoScroll")
+                .onPreferenceChange(ScrollTopKey.self) { minY in
+                    scrollMinY = minY
+                    scrollAtTop = minY >= -1
+                }
+                .onAppear { scrollAtTop = scrollMinY >= -1 }
             } else {
                 ZoomableImage(url: content.imageURL, zoomed: $zoomed, onLoaded: { image in loadedSize = image.size })
+                    .onAppear { scrollAtTop = true }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+/// The top of a long picture's scroll content, in its scroll view's coordinates.
+private struct ScrollTopKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// A picture that zooms: pinch, and double-tap to go between fit and 2.5×.

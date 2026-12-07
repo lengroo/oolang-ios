@@ -785,6 +785,8 @@ enum PbDecode {
             author: author, abstracts: abstracts,
             forumId: Int64(facts["forum_id"] ?? "") ?? 0,
             forumName: facts["forum_name"] ?? "",
+            forumAvatar: facts["forum_avatar"] ?? "",
+            lastReplyTime: lastReplyTime,
             video: video, media: pictures, poll: nil,
             firstPostId: counts?.firstPostId ?? 0,
             hasAgree: counts?.hasAgree ?? false,
@@ -1304,6 +1306,9 @@ enum PbDecode {
         if thread?.forumId == 0, let forum {
             thread?.forumId = forum.id
             thread?.forumName = forum.name
+        }
+        if let forum, thread?.forumAvatar.isEmpty ?? true {
+            thread?.forumAvatar = forum.avatar
         }
         return ThreadPage(thread: thread, forum: forum, posts: posts, page: page)
     }

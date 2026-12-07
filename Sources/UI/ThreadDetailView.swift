@@ -48,6 +48,12 @@ struct ThreadDetailView: View {
     @State private var viewerRequest: ViewerRequest?
     @State private var playingVideo: TiebaVideo?
     @State private var isFollowing = false
+    /// Whether this page reads a saved copy instead of the network: the list
+    /// comes from the archive, and anything that writes to the server is off.
+    @State private var offline: Bool
+    /// The saved record for this thread, when there is one: the menu's
+    /// save/update/delete actions follow it.
+    @State private var offlineRecord: OfflineRecord?
     /// The follow check failed, so the button cannot know which way it goes yet.
     @State private var followError = false
     @State private var showJump = false
@@ -62,13 +68,15 @@ struct ThreadDetailView: View {
 
     /// seeLz opens the thread showing only the original poster; initialSortType overrides
     /// the default sort (0 正序 / 1 倒序 / 2 热门） — both from the 收藏页的打开设置.
+    /// offline opens a saved copy instead of the network.
     private let initialSortType: Int?
 
-    init(thread: ThreadSummary, forumName: String, seeLz: Bool = false, initialSortType: Int? = nil) {
+    init(thread: ThreadSummary, forumName: String, seeLz: Bool = false, initialSortType: Int? = nil, offline: Bool = false) {
         self.thread = thread
         self.forumName = forumName
         self.initialSortType = initialSortType
         _onlyAuthor = State(initialValue: seeLz)
+        _offline = State(initialValue: offline)
     }
 
     private var current: ThreadSummary { threadInfo ?? thread }
@@ -88,7 +96,7 @@ struct ThreadDetailView: View {
         ZStack(alignment: .bottom) {
             scrollContent
 
-            if !settings.hideReply {
+            if !settings.hideReply, !offline {
                 replyCapsule
             }
         }
@@ -140,6 +148,26 @@ struct ThreadDetailView: View {
                         Task { await toggleStore() }
                     } label: {
                         Label(stored ? "取消收藏" : "收藏", systemImage: stored ? "bookmark.fill" : "bookmark")
+                    }
+                    // Offline saving is manual, the way upstream does it: save here,
+                    // update the saved copy here, delete it here.
+                    if offlineRecord == nil {
+                        Button {
+                            Task { await saveOffline() }
+                        } label: {
+                            Label("离线保存", systemImage: "arrow.down.circle")
+                        }
+                    } else {
+                        Button {
+                            Task { await saveOffline() }
+                        } label: {
+                            Label("更新离线版本", systemImage: "arrow.clockwise.circle")
+                        }
+                        Button(role: .destructive) {
+                            Task { await deleteOffline() }
+                        } label: {
+                            Label("删除离线版本", systemImage: "trash")
+                        }
                     }
                     Button {
                         Task { await report() }
@@ -197,11 +225,14 @@ struct ThreadDetailView: View {
         .refreshable { await reload() }
         .task {
             if !sortApplied {
-                sortType = initialSortType ?? settings.defaultSortType
+                // 热门 is the server's ranking; an offline page opens in 正序 instead.
+                let wanted = initialSortType ?? settings.defaultSortType
+                sortType = offline && wanted == 2 ? 0 : wanted
                 sortApplied = true
             }
+            refreshOfflineState()
             await reload()
-            await loadFollowState()
+            if !offline { await loadFollowState() }
         }
         .onChange(of: sortType) { _ in Task { await reload() } }
         .onChange(of: onlyAuthor) { _ in Task { await reload() } }
@@ -370,6 +401,7 @@ struct ThreadDetailView: View {
                                 }
                             },
                             onReply: {
+                                guard !offlineBlocked() else { return }
                                 guard account.isSignedIn else { sheet = .login; return }
                                 sheet = .composer(replyTo: post)
                             },
@@ -458,7 +490,7 @@ struct ThreadDetailView: View {
                 }
             if !settings.hideMedia {
                 if let video = op.video, video.playURL != nil {
-                    VideoCard(video: video, maxWidth: 260) {
+                    VideoCard(video: video) {
                         playingVideo = video
                     }
                 }
@@ -573,6 +605,7 @@ struct ThreadDetailView: View {
     /// button, which the floating tab bar would have covered.
     private var replyCapsule: some View {
         Button {
+            guard !offlineBlocked() else { return }
             guard account.isSignedIn else { sheet = .login; return }
             sheet = .composer(replyTo: nil)
         } label: {
@@ -626,14 +659,27 @@ struct ThreadDetailView: View {
         defer { isLoading = false }
         do {
             let next = page + 1
-            let result = try await OolongAPI.shared.threadPage(
-                threadId: current.id,
-                forumId: forumId,
-                page: next,
-                seeLz: onlyAuthor,
-                sortType: sortType,
-                refresh: refresh && next == 1
-            )
+            // Offline reads the saved pages, re-cut into pages of 15; online
+            // asks the server. The rest — appending, the like marks, the
+            // paging — is the same either way.
+            let result: ThreadPage
+            if offline {
+                // 热门 is the server's own ranking and cannot be redone offline.
+                let sort = sortType == 2 ? 0 : sortType
+                guard let archived = ArchivedThread.page(threadId: current.id, page: next, sortType: sort, onlyAuthor: onlyAuthor) else {
+                    throw OfflineSaveError.archiveMissing
+                }
+                result = archived
+            } else {
+                result = try await OolongAPI.shared.threadPage(
+                    threadId: current.id,
+                    forumId: forumId,
+                    page: next,
+                    seeLz: onlyAuthor,
+                    sortType: sortType,
+                    refresh: refresh && next == 1
+                )
+            }
             if let thread = result.thread, thread.id != 0 { threadInfo = thread }
             totalPages = max(1, result.page.totalPage)
             let fresh = result.posts.filter { post in !posts.contains { $0.id == post.id } }
@@ -646,9 +692,24 @@ struct ThreadDetailView: View {
                 for sub in post.subPosts where sub.hasAgree { agreedPosts.insert(sub.id) }
             }
             page = next
-            if next == 1 { ThreadHistory.record(thread: current, forumName: forumName) }
+            if next == 1, !offline { ThreadHistory.record(thread: current, forumName: forumName) }
             hasMore = result.page.hasMore && !fresh.isEmpty
         } catch {
+            // The network failed and this thread is saved: fall back to the saved
+            // copy instead of an error page.
+            if !offline, OfflineStore.shared.record(for: current.id) != nil {
+                isLoading = false
+                offline = true
+                if sortType == 2 { sortType = 0 }
+                posts = []
+                page = 0
+                totalPages = 1
+                hasMore = true
+                errorMessage = nil
+                showToast("网络不可用，正在看离线版本")
+                await loadMore(refresh: refresh)
+                return
+            }
             errorMessage = error.localizedDescription
             hasMore = false
         }
@@ -665,6 +726,44 @@ struct ThreadDetailView: View {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             if toast == text { withAnimation(OolongMotion.fadeOut) { toast = nil } }
         }
+    }
+
+    /// Anything that writes to the server is off while reading a saved copy.
+    private func offlineBlocked() -> Bool {
+        guard offline else { return false }
+        showToast("离线浏览时不可用")
+        return true
+    }
+
+    /// Reads the saved record for this thread, for the menu's save/update/delete.
+    private func refreshOfflineState() {
+        offlineRecord = OfflineStore.shared.record(for: current.id)
+    }
+
+    /// Saves (or updates) the offline copy of this thread, page by page, with
+    /// the progress in the toast. The app has to stay open while it saves.
+    private func saveOffline() async {
+        do {
+            try await OfflineSaver.save(thread: current, onlyAuthor: onlyAuthor) { page, total in
+                showToast("正在保存第 \(page)/\(total) 页")
+            }
+            refreshOfflineState()
+            if offlineRecord?.state == .gone {
+                showToast("原帖已删，已保留离线版本")
+            } else {
+                showToast("已保存离线版本")
+            }
+        } catch {
+            refreshOfflineState()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Deletes the saved copy of this thread.
+    private func deleteOffline() async {
+        OfflineSaver.delete(threadId: current.id)
+        refreshOfflineState()
+        showToast("已删除离线版本")
     }
 
     /// Whether the account follows the forum this thread is in.
@@ -727,6 +826,7 @@ struct ThreadDetailView: View {
     /// Likes or unlikes one floor. A reply under a floor goes through the same
     /// endpoint with its own post id.
     private func agree(_ post: PostModel) async {
+        guard !offlineBlocked() else { return }
         guard account.isSignedIn else { sheet = .login; return }
         let agreed = agreedPosts.contains(post.id)
         do {
@@ -742,6 +842,7 @@ struct ThreadDetailView: View {
     }
 
     private func agreeSub(_ sub: SubPostModel) async {
+        guard !offlineBlocked() else { return }
         guard account.isSignedIn else { sheet = .login; return }
         let agreed = agreedPosts.contains(sub.id)
         do {
@@ -759,6 +860,7 @@ struct ThreadDetailView: View {
     /// Likes or unlikes the thread itself. The thread is identified by its first
     /// floor, which is the opening post when it has loaded.
     private func threadAgree() async {
+        guard !offlineBlocked() else { return }
         guard account.isSignedIn else { sheet = .login; return }
         let firstPostId = current.firstPostId != 0 ? current.firstPostId : (posts.first?.id ?? 0)
         do {
@@ -774,6 +876,7 @@ struct ThreadDetailView: View {
     }
 
     private func toggleStore() async {
+        guard !offlineBlocked() else { return }
         guard account.isSignedIn else { sheet = .login; return }
         do {
             if stored {
@@ -935,7 +1038,7 @@ struct PostCell: View {
                 }
             } else {
                 if let video = post.video, video.playURL != nil {
-                    VideoCard(video: video, maxWidth: 260) {
+                    VideoCard(video: video) {
                         onOpenVideo(video)
                     }
                 }

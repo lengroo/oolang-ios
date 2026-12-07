@@ -205,6 +205,27 @@ final class FormAPI {
         try TiebaErrorReader.checkJson(data)
     }
 
+    // MARK: - 吧榜 c/f/material/forumbang
+
+    /// The headers the in-app ranking page sends.
+    private static let rankingHeaders: [(String, String)] = [
+        ("Accept", "application/json, text/plain, */*"),
+        ("X-Requested-With", "XMLHttpRequest"),
+        ("Referer", "https://tieba.baidu.com/mo/q/hybrid-usergrow-base/informativeTab"),
+    ]
+
+    /// The forums that did best over the last day by the measure [tabCode], such
+    /// as `forum_like_num` for most followed. The first tab that carries forums.
+    func forumRanking(tabCode: String) async throws -> ForumRanking {
+        let query = signedWebQuery([
+            ("tab_code", tabCode),
+            ("is_need_tab", "0"),
+        ], subapp: "tieba")
+        let data = try await client.get(.web, path: "c/f/material/forumbang", query: query, extraHeaders: Self.rankingHeaders)
+        try TiebaErrorReader.checkJson(data)
+        return ForumRanking(json: data)
+    }
+
     // MARK: - 赞过的 c/u/feed/userAgree
 
     /// The headers the page that lists what the user liked sends.

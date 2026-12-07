@@ -17,6 +17,23 @@ struct ExploreView: View {
         case likes = "点赞最多"
     }
 
+    /// What the hot forum ranking goes by, with the measure code the server asks for.
+    enum ForumMeasure: String, CaseIterable {
+        case followed = "关注最多"
+        case posted = "发帖最多"
+        case answered = "回答最快"
+        case read = "阅读最多"
+
+        var code: String {
+            switch self {
+            case .followed: return "forum_like_num"
+            case .posted: return "forum_post_num"
+            case .answered: return "forum_thread_qa_avg_time"
+            case .read: return "forum_thread_view"
+            }
+        }
+    }
+
     @EnvironmentObject private var account: AccountModel
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @ObservedObject private var settings = SettingsStore.shared
@@ -32,12 +49,24 @@ struct ExploreView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var viewerRequest: ViewerRequest?
+    /// A video tapped open from a feed row, with the thread's title for the player.
+    @State private var playingVideo: PlayingFeedVideo?
     @State private var toast: String?
     @State private var dislikedThreadIds: Set<Int64> = []
     @ObservedObject private var blockedForums = BlockedForumsStore.shared
     @State private var hasMore = true
     @State private var hotRankSort: HotRankSort = .views
     @State private var hotRankExpanded = false
+    /// The first thread of the recommend list before its last refresh: the
+    /// "seen here" mark goes in front of it when newer threads pushed it down.
+    @State private var seenFrom: Int64?
+    /// What the forum ranking goes by, the ranking itself, and whether a fetch
+    /// is in flight.
+    @State private var forumMeasure: ForumMeasure = .followed
+    @State private var forumRanking: ForumRanking?
+    @State private var forumRankingLoading = false
+    /// The ranked forums followed from this page, so the chip flips at once.
+    @State private var rankingFollowedIds: Set<Int64> = []
     /// The like and open actions for this list's rows.
     @StateObject private var rowActions = ThreadRowActions()
 
@@ -48,6 +77,66 @@ struct ExploreView: View {
         case .views: return threads.sorted { $0.viewNum > $1.viewNum }
         case .likes: return threads.sorted { $0.agreeNum > $1.agreeNum }
         }
+    }
+
+    /// One row of the thread list: a thread, or the "seen here" mark.
+    private enum ExploreListRow: Identifiable {
+        case mark
+        case thread(ThreadSummary)
+
+        var id: String {
+            switch self {
+            case .mark: return "seen-mark"
+            case .thread(let thread): return "thread-\(thread.id)"
+            }
+        }
+    }
+
+    /// A video tapped open from a feed row, with the thread's title for the player.
+    private struct PlayingFeedVideo: Identifiable {
+        let video: TiebaVideo
+        let title: String
+        let threadId: Int64
+
+        var id: Int64 { threadId }
+    }
+
+    /// The thread list with the "seen here" mark in front of the thread that was
+    /// first when the recommend list was last refreshed — only when newer threads
+    /// pushed it down. When that thread was filtered out of the new list, there
+    /// is no mark, the way upstream does it.
+    private var seenMarkedRows: [ExploreListRow] {
+        guard tab == .recommend, let seen = seenFrom else { return threads.map(ExploreListRow.thread) }
+        var rows: [ExploreListRow] = []
+        for (index, thread) in threads.enumerated() {
+            if index > 0, thread.id == seen { rows.append(.mark) }
+            rows.append(.thread(thread))
+        }
+        return rows
+    }
+
+    /// The line between the threads that arrived since the last refresh and the
+    /// ones already seen: a divider, "上次看到这里", and a 刷新 that reloads.
+    private var seenMarkRow: some View {
+        HStack(spacing: 8) {
+            Rectangle()
+                .fill(OolongTheme.separator)
+                .frame(width: 1)
+            Text("上次看到这里")
+                .font(.footnote)
+                .foregroundStyle(OolongTheme.secondaryText)
+            Text("·")
+                .foregroundStyle(OolongTheme.secondaryText)
+            Button("刷新") { Task { await reload() } }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(OolongTheme.accentText)
+                .buttonStyle(.plain)
+            Spacer()
+        }
+        .padding(.vertical, 8)
+        .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 
     var body: some View {
@@ -105,8 +194,13 @@ struct ExploreView: View {
                     if threads.isEmpty && !isLoading && errorMessage == nil && page > 0 {
                         EmptyHint(title: "这里还没有内容", systemImage: "tray", detail: "下拉刷新试试")
                     }
-                    ForEach(threads) { thread in
-                        threadRow(thread)
+                    ForEach(seenMarkedRows) { row in
+                        switch row {
+                        case .mark:
+                            seenMarkRow
+                        case .thread(let thread):
+                            threadRow(thread)
+                        }
                     }
                     if !threads.isEmpty {
                         LoadMoreFooter(
@@ -158,6 +252,9 @@ struct ExploreView: View {
             .fullScreenCover(item: $viewerRequest) { request in
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
             }
+            .fullScreenCover(item: $playingVideo) { item in
+                VideoViewer(video: item.video, title: item.title)
+            }
         }
         .appFontSize()
     }
@@ -165,8 +262,7 @@ struct ExploreView: View {
     // MARK: - 热门 rankings
 
     /// The hot page is rankings, not a post stream: hot topics with rank numbers,
-    /// then the hot threads ranked by views or likes. There is no forum ranking:
-    /// the server sends no forum ranks here, so that section does not exist yet.
+    /// then the hot threads ranked by views or likes, then the ranked forums.
     @ViewBuilder
     private var hotPage: some View {
         if threads.isEmpty && topics.isEmpty && isLoading {
@@ -254,6 +350,58 @@ struct ExploreView: View {
                     .background(OolongTheme.inset, in: Capsule())
             }
         }
+        // The forum ranking, from a separate endpoint the hot thread list does not
+        // carry: four measures to switch between, the rule in a sentence, and the
+        // top five forums. A failed fetch hides the section, it never fails the page.
+        if let ranking = forumRanking, !ranking.forums.isEmpty {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ForumMeasure.allCases, id: \.self) { measure in
+                            Button { Task { await selectForumMeasure(measure) } } label: {
+                                Text(measure.rawValue)
+                                    .font(.footnote.weight(.medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(measure == forumMeasure ? OolongTheme.accent : OolongTheme.inset, in: Capsule())
+                                    .foregroundStyle(measure == forumMeasure ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
+                .listRowSeparator(.hidden)
+                if !ranking.rule.isEmpty {
+                    Text(ranking.rule)
+                        .font(.caption)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .listRowInsets(EdgeInsets(top: 0, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
+                        .listRowSeparator(.hidden)
+                }
+                ForEach(Array(ranking.forums.prefix(5).enumerated()), id: \.element.id) { index, forum in
+                    forumRankRow(forum, rank: index + 1)
+                }
+            } header: {
+                Text("吧榜")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(OolongTheme.inset, in: Capsule())
+            }
+        } else if forumRankingLoading {
+            Section {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            } header: {
+                Text("吧榜")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(OolongTheme.inset, in: Capsule())
+            }
+        }
     }
 
     /// One thread row, kept out of `body` so the list stays cheap for the compiler to
@@ -292,6 +440,9 @@ struct ExploreView: View {
                         loadSubReplies: settings.viewerLoadsSubReplyImages
                     )
                 },
+                onOpenVideo: { video in
+                    playingVideo = PlayingFeedVideo(video: video, title: thread.title, threadId: thread.id)
+                },
                 isLiked: rowActions.isLiked(thread),
                 onAgree: {
                     Task {
@@ -326,6 +477,9 @@ struct ExploreView: View {
 
     private func reload(showRefreshToast: Bool = false) async {
         guard !isLoading else { return }
+        // The mark remembers where the list ended: the first thread now, so the
+        // refreshed list can show where the new threads stop and the old ones start.
+        if tab == .recommend { seenFrom = threads.first?.id }
         page = 0
         hasMore = true
         threads = []
@@ -392,7 +546,82 @@ struct ExploreView: View {
                 topics = result.topics
                 hasMore = false
                 page += 1
+                await loadForumRanking()
             }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Fetches the forum ranking for the measure picked. The ranking is a bonus
+    /// section: a failed fetch leaves the old list (or hides the section) instead
+    /// of failing the page.
+    private func loadForumRanking() async {
+        guard !forumRankingLoading else { return }
+        forumRankingLoading = true
+        defer { forumRankingLoading = false }
+        if let ranking = try? await FormAPI.shared.forumRanking(tabCode: forumMeasure.code) {
+            forumRanking = ranking
+        }
+    }
+
+    /// Switches the forum ranking's measure and fetches it.
+    private func selectForumMeasure(_ measure: ForumMeasure) async {
+        guard measure != forumMeasure else { return }
+        forumMeasure = measure
+        await loadForumRanking()
+    }
+
+    /// One ranked forum: its place, a 40pt round-corner avatar, the name, why it
+    /// is on the ranking and how many members it has, and a follow chip.
+    /// Tapping the row opens the forum.
+    private func forumRankRow(_ forum: RankedForum, rank: Int) -> some View {
+        NavigationLink {
+            ForumThreadListView(forumName: forum.name)
+        } label: {
+            HStack(spacing: 12) {
+                Text("\(rank)")
+                    .font(.headline.weight(.bold))
+                    .frame(width: 24, alignment: .leading)
+                AvatarView(url: URL(string: forum.avatar), name: forum.name, size: 40, roundedRect: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(forum.name)吧")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text([forum.score, "\(forum.members.abbreviated)成员"].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if forum.liked || rankingFollowedIds.contains(forum.id) {
+                    Text("已关注")
+                        .font(.footnote)
+                        .foregroundStyle(OolongTheme.secondaryText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(OolongTheme.inset, in: Capsule())
+                } else {
+                    Button("关注") { Task { await followRankedForum(forum) } }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(OolongTheme.accentText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(OolongTheme.accent.opacity(0.12), in: Capsule())
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    /// Follows a ranked forum. The chip flips at once; a failed follow reports
+    /// instead of pretending it worked.
+    private func followRankedForum(_ forum: RankedForum) async {
+        guard account.isSignedIn else { rowActions.showLogin = true; return }
+        do {
+            try await FormAPI.shared.likeForum(forumId: forum.id, forumName: forum.name, hasHead: true)
+            rankingFollowedIds.insert(forum.id)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -466,7 +695,9 @@ struct ExploreView: View {
 /// action row that starts with the forum chip and runs 分享 / 回复 / 点赞.
 struct ExploreRow: View {
     let thread: ThreadSummary
-    var onOpenImage: ((Int) -> Void)?
+    var onOpenImage: ((Int) -> Void)? = nil
+    /// Called with the thread's video when its cover is tapped.
+    var onOpenVideo: ((TiebaVideo) -> Void)? = nil
     /// Whether the thread shows as liked: the server's hasAgree, flipped by a tap
     /// on this row's like button since the list last loaded.
     var isLiked: Bool = false
@@ -504,14 +735,14 @@ struct ExploreRow: View {
                         Text(author.displayName)
                             .font(.system(size: 14, weight: .medium))
                             .lineLimit(1)
-                        // The feed sends no last-reply time, only the post time, so
-                        // the time under the name is when the thread was posted.
-                        Text(thread.createdDate.relativeDescription)
+                        // The time under the name: the last reply when the feed says the
+                        // thread was replied to after it was posted, else the post time.
+                        Text(thread.displayTimeText)
                             .font(.system(size: 12))
                             .foregroundStyle(OolongTheme.secondaryText)
                     }
                 } else {
-                    Text(thread.createdDate.relativeDescription)
+                    Text(thread.displayTimeText)
                         .font(.system(size: 12))
                         .foregroundStyle(OolongTheme.secondaryText)
                 }
@@ -549,7 +780,15 @@ struct ExploreRow: View {
                 EmoticonText(contents: thread.abstracts, font: .system(size: 15), selectable: false)
                     .lineLimit(3)
             }
-            PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
+            // A video thread shows its cover instead of the pictures, the way
+            // upstream's feed card does; the cover opens the player.
+            if let video = thread.video, video.playURL != nil {
+                VideoCard(video: video) {
+                    onOpenVideo?(video)
+                }
+            } else {
+                PreviewImageGrid(images: thread.previewImages, onOpen: onOpenImage)
+            }
 
             // The action row, in upstream's order: the forum chip on the left, then
             // 分享 / 回复 / 点赞. A zero count shows the word, not a zero.
@@ -558,16 +797,23 @@ struct ExploreRow: View {
             // truncates instead, and the buttons take their full width first.
             HStack(spacing: 18) {
                 if !thread.forumName.isEmpty {
-                    // The feed sends no forum avatar, so the chip is text only: the
-                    // name with its 吧 suffix, 13pt medium, on the inset surface.
-                    Text("\(thread.forumName)吧")
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .frame(minHeight: 28)
-                        .background(OolongTheme.inset, in: Capsule())
-                        .foregroundStyle(Color.primary)
+                    // The forum chip: a 20pt round-corner avatar when the feed sent one
+                    // (4pt of padding then), else text only (10pt). 13pt medium, on the
+                    // inset surface, at least 28pt tall.
+                    HStack(spacing: 4) {
+                        if let avatarURL = URL(string: thread.forumAvatar) {
+                            AvatarView(url: avatarURL, name: thread.forumName, size: 20, roundedRect: true)
+                        }
+                        Text("\(thread.forumName)吧")
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, thread.forumAvatar.isEmpty ? 10 : 4)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: 28)
+                    .background(OolongTheme.inset, in: Capsule())
+                    .foregroundStyle(Color.primary)
                 }
                 Spacer()
                 ShareLink(item: URL(string: "https://tieba.baidu.com/p/\(thread.id)")!) {

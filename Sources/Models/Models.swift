@@ -172,6 +172,14 @@ struct ThreadSummary: Identifiable, Hashable {
     /// in from the response's forum when the thread's own are empty.
     var forumId: Int64
     var forumName: String
+    /// The forum's avatar, from the feed card's forum_avatar or the thread
+    /// page's forum; empty when the server did not send one, and the feed
+    /// chip stays text-only.
+    var forumAvatar: String = ""
+    /// The last reply time the feed card gives (extra_data type 3), 0 when it
+    /// does not: the recommend/follow rows show it when it is later than the
+    /// post time.
+    var lastReplyTime: Int = 0
     /// The thread's video, when it has one.
     var video: TiebaVideo? = nil
     /// The pictures the thread carries, from ThreadInfo.media 22 — the list previews these.
@@ -193,6 +201,16 @@ struct ThreadSummary: Identifiable, Hashable {
     var isActivity: Bool = false
 
     var createdDate: Date { Date(timeIntervalSince1970: TimeInterval(createTime)) }
+    /// The time the feed row shows: the last reply when the feed says the thread
+    /// was replied to after it was posted, else the post time. Upstream writes
+    /// "X回复", with a space when X ends in a digit.
+    var displayTimeText: String {
+        let replied = lastReplyTime > createTime
+        let date = Date(timeIntervalSince1970: TimeInterval(replied ? lastReplyTime : createTime))
+        let relative = date.relativeDescription
+        guard replied else { return relative }
+        return relative.last?.isNumber == true ? relative + " 回复" : relative + "回复"
+    }
     /// Whether the preview has anything to show: text, or an emoticon on its
     /// own (an emoticon-only post has empty previewText, but still renders).
     var hasPreview: Bool {

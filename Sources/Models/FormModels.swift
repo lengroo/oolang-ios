@@ -280,6 +280,48 @@ struct DislikedForum: Identifiable, Hashable {
     let slogan: String
 }
 
+/// A ranking of forums by one measure over the last day, from
+/// c/f/material/forumbang: the first tab that carries forums, with what the
+/// ranking goes by in a sentence.
+struct ForumRanking {
+    let rule: String
+    let forums: [RankedForum]
+
+    init(json data: Data) {
+        let object = JSONBody.object(data)
+        let inner = object["data"] as? [String: Any] ?? [:]
+        let tabs = JSONBody.array(inner["tab_list"])
+        let tab = tabs.first { item in
+            let dict = item as? [String: Any] ?? [:]
+            return !JSONBody.array(dict["forum_list"]).isEmpty
+        } as? [String: Any] ?? [:]
+        // Upstream reads "24h内" as "近一天" in the rule line.
+        rule = JSONBody.string(tab["sort_rule"]).replacingOccurrences(of: "24h内", with: "近一天")
+        forums = JSONBody.array(tab["forum_list"]).compactMap { item in
+            let id = JSONBody.int64(item["forum_id"])
+            guard id != 0 else { return nil }
+            return RankedForum(
+                id: id,
+                name: JSONBody.string(item["forum_name"]),
+                avatar: JSONBody.string(item["avatar"]),
+                members: JSONBody.int(item["member_count"]),
+                liked: JSONBody.int(item["is_like"]) != 0,
+                score: JSONBody.string(item["score_desc"])
+            )
+        }
+    }
+}
+
+/// One forum on a ranking: why it is there, in the server's own words.
+struct RankedForum: Identifiable, Hashable {
+    let id: Int64
+    let name: String
+    let avatar: String
+    let members: Int
+    let liked: Bool
+    let score: String
+}
+
 /// c/u/user/userBlackPage
 struct BlackListResult {
     let users: [BlackedUser]

@@ -1393,6 +1393,7 @@ struct GeneralSettingsView: View {
 struct StorageSettingsView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @State private var cacheSize: String = "计算中…"
+    @State private var offlineSize: String = "计算中…"
     @State private var showClearConfirm = false
     @State private var cleared = false
 
@@ -1413,6 +1414,19 @@ struct StorageSettingsView: View {
             } footer: {
                 Text("只会清掉下载过的图片，账号和设置不受影响。")
             }
+            Section {
+                NavigationLink {
+                    OfflineThreadsPage()
+                } label: {
+                    HStack {
+                        Text("离线帖子")
+                        Spacer()
+                        Text(offlineSize).foregroundStyle(OolongTheme.secondaryText)
+                    }
+                }
+            } footer: {
+                Text("离线保存的帖子存在这里，不会被清理缓存清掉。")
+            }
         }
         .navigationTitle("存储空间")
         .navigationBarTitleDisplayMode(.inline)
@@ -1431,6 +1445,7 @@ struct StorageSettingsView: View {
     private func measureCache() async {
         let size = await CacheCleaner.size() + CacheStore.shared.size()
         cacheSize = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        offlineSize = ByteCountFormatter.string(fromByteCount: OfflineStore.shared.totalBytes(), countStyle: .file)
     }
 
     private func clearCache() async {

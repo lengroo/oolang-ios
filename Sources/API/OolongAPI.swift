@@ -150,6 +150,37 @@ final class OolongAPI {
             if !page.posts.isEmpty { return page }
         }
 
+        let bytes = try await client.postProtobuf(.proto, path: "c/f/pb/page?cmd=302001&format=protobuf", message: threadPageMessage(threadId: threadId, forumId: forumId, page: page, seeLz: seeLz, sortType: sortType, lastPostId: lastPostId), fields: params.stokenField())
+        let page = PbDecode.threadPage(bytes)
+        if !page.posts.isEmpty {
+            CacheStore.shared.store(Data(bytes), for: cacheKey)
+        }
+        return page
+    }
+
+    /// The raw bytes of one thread page, for offline saving: the same request
+    /// threadPage sends, without the cache — the saver files the bytes itself.
+    func threadPageBytes(
+        threadId: Int64,
+        forumId: Int64,
+        page: Int,
+        seeLz: Bool = false,
+        sortType: Int = 0
+    ) async throws -> (bytes: Data, page: ThreadPage) {
+        let bytes = try await client.postProtobuf(.proto, path: "c/f/pb/page?cmd=302001&format=protobuf", message: threadPageMessage(threadId: threadId, forumId: forumId, page: page, seeLz: seeLz, sortType: sortType, lastPostId: 0), fields: params.stokenField())
+        return (Data(bytes), PbDecode.threadPage(bytes))
+    }
+
+    /// The protobuf request for one thread page, shared by threadPage and
+    /// threadPageBytes so the two never drift apart.
+    private func threadPageMessage(
+        threadId: Int64,
+        forumId: Int64,
+        page: Int,
+        seeLz: Bool,
+        sortType: Int,
+        lastPostId: Int64
+    ) -> Data {
         let device = params.deviceIdentity
         var request = ProtoWriter()
         var data = ProtoWriter()
@@ -199,13 +230,7 @@ final class OolongAPI {
         data.int64(81, lastPostId)
         data.int32(82, 0)
         request.message(1, data.data)
-
-        let bytes = try await client.postProtobuf(.proto, path: "c/f/pb/page?cmd=302001&format=protobuf", message: request.data, fields: params.stokenField())
-        let page = PbDecode.threadPage(bytes)
-        if !page.posts.isEmpty {
-            CacheStore.shared.store(Data(bytes), for: cacheKey)
-        }
-        return page
+        return request.data
     }
 
     /// c/f/pb/floor?cmd=302002&format=protobuf — the replies inside one post.

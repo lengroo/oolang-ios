@@ -250,6 +250,9 @@ struct MeView: View {
 
             Spacer().frame(height: 16)
 
+            menuLink(icon: "arrow.down.circle", title: "离线帖子") {
+                OfflineThreadsPage()
+            }
             menuLink(icon: "gearshape", title: "设置") {
                 SettingsView()
             }
