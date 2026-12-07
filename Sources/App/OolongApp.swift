@@ -41,6 +41,17 @@ struct RootView: View {
     @State private var tab = 0
     @State private var mountedTabs: Set<Int> = [0]
     @State private var showSearch = false
+    /// The in-progress swipe's translation, owned by this view — not by the
+    /// Router. It used to live on Router as a @Published property, and every
+    /// drag event then re-rendered all four tab views (they all observe
+    /// Router), which dropped frames and made the pages lag the finger and
+    /// twitch. A @State here invalidates only this view, so a drag only
+    /// moves the offsets.
+    @State private var dragOffset: CGFloat = 0
+    /// The live gesture translation: a @GestureState resets to zero when
+    /// the gesture ends OR is cancelled, which is what catches a swipe the
+    /// list's scroll stole mid-gesture (onEnded never fires for it).
+    @GestureState private var swipeTranslation: CGFloat = 0
 
     /// The floating bar only shows on a tab page: when the selected tab has
     /// pushed a page, the bar slides away. Each tab reports its pushed depth
@@ -74,7 +85,7 @@ struct RootView: View {
         let width = UIScreen.main.bounds.width
         let current = order.firstIndex(of: router.selectedTab) ?? 0
         let place = order.firstIndex(of: index) ?? 0
-        return CGFloat(place - current) * width + router.dragOffset
+        return CGFloat(place - current) * width + dragOffset
     }
 
     /// The selection indicator's fractional place in the tab order — the
@@ -84,7 +95,88 @@ struct RootView: View {
     /// swiped, then springs to the tab they settle on.
     private var indicatorPlace: CGFloat {
         let place = CGFloat(tabs.firstIndex(where: { $0.index == router.selectedTab }) ?? 0)
-        return place - router.dragOffset / UIScreen.main.bounds.width
+        return place - dragOffset / UIScreen.main.bounds.width
+    }
+
+    /// The tab order, following the pill (动态 drops out when hidden).
+    private var order: [Int] { tabs.map { $0.index } }
+
+    /// One page wide: the swipe never moves a tab past its neighbour.
+    private var pageWidth: CGFloat { UIScreen.main.bounds.width }
+
+    /// Spring the pages back to the selected tab: the swipe did not commit.
+    private func snapBack() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
+            dragOffset = 0
+        }
+    }
+
+    /// The tab swipe, on the pager itself — the way upstream's pager owns
+    /// the gesture. It runs alongside the lists' scroll, so vertical
+    /// scrolling is untouched; only a clearly horizontal, far-enough swipe
+    /// moves. minimumDistance must stay above zero: at 0 the drag claims
+    /// the touch the moment it lands, so no tap and no vertical scroll ever
+    /// reaches the list or a button (build 18 broke both). At 10 a tap never
+    /// reaches the threshold and the list still gets its scroll.
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($swipeTranslation) { value, state, _ in
+                state = value.translation.width
+            }
+            .onChanged { value in
+                // Only the tab's root page swipes: a pushed page must stay on
+                // the system's back gesture. The depth rule is the same one
+                // that hides the floating bar.
+                guard (router.tabDepths[router.selectedTab] ?? 0) == 0,
+                      router.openPushes.isEmpty else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // The swipe locks to horizontal once it starts: before it
+                // starts, the drag must be more horizontal than vertical,
+                // or the list keeps the touch for its scroll; after it
+                // starts, the page keeps following the finger even if the
+                // finger drifts diagonally.
+                let dragging = dragOffset != 0
+                guard dragging || abs(dx) > abs(dy) else { return }
+                guard let current = order.firstIndex(of: router.selectedTab) else { return }
+                let targetIndex = dx < 0 ? current + 1 : current - 1
+                guard targetIndex >= 0, targetIndex < order.count else {
+                    // Past the first or last tab: resist a little and spring
+                    // back, instead of moving nowhere at all.
+                    dragOffset = dx * 0.2
+                    return
+                }
+                dragOffset = max(-pageWidth, min(pageWidth, dx))
+            }
+            .onEnded { value in
+                // A fling commits on its predicted end, not just on how far
+                // the finger travelled: a quick flick over a short distance
+                // still moves to the next tab, the way upstream's pager does.
+                // The settle keeps the finger's velocity (interactive spring)
+                // instead of a fixed 0.25s ease, so the motion continues from
+                // where the finger left it.
+                let predictedDx = value.predictedEndTranslation.width
+                let predictedDy = value.predictedEndTranslation.height
+                guard abs(predictedDx) > 60, abs(predictedDx) > abs(predictedDy),
+                      let current = order.firstIndex(of: router.selectedTab) else {
+                    // Not far enough, or not horizontal: snap back.
+                    snapBack()
+                    return
+                }
+                let targetIndex = predictedDx < 0 ? current + 1 : current - 1
+                guard targetIndex >= 0, targetIndex < order.count else {
+                    // Past the first or last tab: snap back.
+                    snapBack()
+                    return
+                }
+                // Commit: flip the tab and reset the offset in the same
+                // transaction, so the spring carries the pages from where
+                // the finger left them to their settled places.
+                withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                    router.selectedTab = order[targetIndex]
+                    dragOffset = 0
+                }
+            }
     }
 
     var body: some View {
@@ -123,12 +215,29 @@ struct RootView: View {
             }
             // No animation modifier here: a tab change animates at its source
             // (the pill tap slides with a 0.25s ease, the swipe commit settles
-            // with the finger's velocity in TabSwipeModifier). A value-based
+            // with the finger's velocity in swipeGesture). A value-based
             // animation here would fight the swipe's spring on every commit.
             // The pill floats over the content, so the lists need room at the
             // bottom or their last row would slide underneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear.frame(height: 84)
+            }
+            // The swipe lives on the pager, not on a tab's list: a gesture
+            // on the list is starved by the scroll view, which delays
+            // touches to its content until it decides the touch is not a
+            // vertical scroll — the page then sits still and jumps to catch
+            // up instead of following the finger.
+            .simultaneousGesture(swipeGesture)
+            .onChange(of: swipeTranslation) { value in
+                // The gesture state reset to zero: the swipe ended or was
+                // cancelled. If onEnded already settled it, the offset is
+                // already zero and there is nothing to do. If the offset is
+                // still non-zero, onEnded never ran (the gesture was
+                // cancelled, e.g. the list's scroll took the touch) — spring
+                // the pages back to the selected tab instead of leaving
+                // them stranded mid-offset.
+                guard value == 0, dragOffset != 0 else { return }
+                snapBack()
             }
 
             // Nagram-iOS style (NextAlone/Nagram-iOS, from its look — its UIKit
@@ -220,9 +329,6 @@ struct RootView: View {
         }
         .onChange(of: tab) { value in
             mountNeighbours(of: value)
-        }
-        .onChange(of: router.dragTarget) { value in
-            if let value { mountedTabs.insert(value) }
         }
         // Hiding 动态 while it is selected leaves a blank tab: the selection
         // would point at a tab that no longer exists, so move back to 首页.

@@ -159,12 +159,6 @@ struct ExploreView: View {
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
             }
         }
-        // The swipe lives on the stack, not on the list: a gesture
-        // on the list is starved by the scroll view, which delays
-        // touches to its content until it decides the touch is not
-        // a vertical scroll — the page then sits still and jumps to
-        // catch up instead of following the finger.
-        .tabSwipe()
         .appFontSize()
     }
 

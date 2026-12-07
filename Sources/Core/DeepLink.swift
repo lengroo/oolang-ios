@@ -72,12 +72,6 @@ final class Router: ObservableObject {
 
     @Published var pending: DeepLink?
     @Published var selectedTab = 0
-    /// The in-progress tab swipe, the way upstream's pager works: the finger's
-    /// horizontal translation and the tab it is heading for, both idle (0/nil)
-    /// when no swipe is in progress. The tab pages offset by the translation
-    /// so the content follows the finger instead of swapping instantly.
-    @Published var dragOffset: CGFloat = 0
-    @Published var dragTarget: Int? = nil
     /// How many pages each tab has pushed (0 = the tab page itself), so the
     /// floating bar can hide once a tab leaves its root page.
     @Published var tabDepths: [Int: Int] = [:]

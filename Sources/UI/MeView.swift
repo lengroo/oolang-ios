@@ -109,12 +109,6 @@ struct MeView: View {
             .onChange(of: path) { _ in router.tabDepths[3] = path.count }
             .onAppear { router.tabDepths[3] = path.count }
         }
-        // The swipe lives on the stack, not on the list: a gesture
-        // on the list is starved by the scroll view, which delays
-        // touches to its content until it decides the touch is not
-        // a vertical scroll — the page then sits still and jumps to
-        // catch up instead of following the finger.
-        .tabSwipe()
         .appFontSize()
     }
 
