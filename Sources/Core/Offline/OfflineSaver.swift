@@ -101,7 +101,7 @@ enum OfflineSaver {
                 byteCount += size
                 record = updated(record, pages: page, totalPages: totalPages, posts: postCount, pictures: pictureCount, missing: missingCount, bytes: byteCount, state: .saving)
                 store.upsert(record)
-                onProgress(page, totalPages)
+                await onProgress(page, totalPages)
                 if page < totalPages {
                     try await Task.sleep(nanoseconds: pageDelay)
                 }
