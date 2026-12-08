@@ -43,6 +43,10 @@ struct SearchedThread: Identifiable, Hashable {
     let forumId: Int64
     let forumName: String
     let replyNum: Int
+    /// The thread's pictures, from the search response's media list (big_pic,
+    /// else small_pic, else water_pic). Search used to carry no pictures at
+    /// all, so a result was text only.
+    let pictures: [RichContent] = []
 
     var authorPortraitURL: URL? { authorPortrait.isEmpty ? nil : URL(string: authorPortrait) }
     var timeText: String {

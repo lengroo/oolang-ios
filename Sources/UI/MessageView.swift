@@ -17,6 +17,9 @@ struct MessageView: View {
     @State private var page = 0
     @State private var hasMore = true
     @State private var isLoading = false
+    /// A pull-to-refresh is running: the refresh control already spins, so
+    /// the skeleton stays off and the old list is not swapped for placeholders.
+    @State private var isPullRefreshing = false
     @State private var errorMessage: String?
     @State private var selectedThread: ThreadSummary?
     @State private var path = NavigationPath()
@@ -72,8 +75,10 @@ struct MessageView: View {
                     }
                 }
 
-                if isLoading && feeds.isEmpty && agrees.isEmpty {
-                    LoadingRow()
+                if isLoading && feeds.isEmpty && agrees.isEmpty && !isPullRefreshing {
+                    ForEach(0..<5, id: \.self) { _ in
+                        MessageSkeletonRow(overlapAvatars: selected == .agreeMe, showsContentText: selected != .agreeMe)
+                    }
                 }
 
                 if selected == .agreeMe {
@@ -143,7 +148,11 @@ struct MessageView: View {
             .onChange(of: path) { _ in router.tabDepths[2] = path.count }
             .onAppear { router.tabDepths[2] = path.count }
             .onChange(of: selected) { _ in Task { await reload() } }
-            .refreshable { await reload() }
+            .refreshable {
+                isPullRefreshing = true
+                await reload()
+                isPullRefreshing = false
+            }
             .navigationDestination(isPresented: Binding(get: { selectedThread != nil }, set: { if !$0 { selectedThread = nil } })) {
                 if let thread = selectedThread {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)

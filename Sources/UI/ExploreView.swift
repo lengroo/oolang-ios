@@ -47,6 +47,9 @@ struct ExploreView: View {
     @State private var pageTag = ""
     @State private var lastRequestUnix: Int64 = 0
     @State private var isLoading = false
+    /// A pull-to-refresh is running: the refresh control already spins, so
+    /// the skeleton stays off and the old list is not swapped for placeholders.
+    @State private var isPullRefreshing = false
     @State private var errorMessage: String?
     @State private var viewerRequest: ViewerRequest?
     /// A video tapped open from a feed row, with the thread's title for the player.
@@ -190,7 +193,12 @@ struct ExploreView: View {
                 } else if tab == .hot {
                     hotPage
                 } else {
-                    if threads.isEmpty && isLoading { LoadingRow() }
+                    if threads.isEmpty && isLoading && !isPullRefreshing {
+                        ForEach(0..<5, id: \.self) { _ in
+                            FeedThreadSkeleton(verticalPadding: 8)
+                                .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                        }
+                    }
                     if threads.isEmpty && !isLoading && errorMessage == nil && page > 0 {
                         EmptyHint(title: "这里还没有内容", systemImage: "tray", detail: "下拉刷新试试")
                     }
@@ -217,7 +225,11 @@ struct ExploreView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
-            .refreshable { await reload(showRefreshToast: true) }
+            .refreshable {
+                isPullRefreshing = true
+                await reload(showRefreshToast: true)
+                isPullRefreshing = false
+            }
             // The first open always loads: the refresh setting only decides whether
             // coming back to this tab reloads it, never whether it loads at all.
             // Before this, turning "打开时刷新信息流" off left the recommend page
@@ -269,8 +281,25 @@ struct ExploreView: View {
     /// then the hot threads ranked by views or likes, then the ranked forums.
     @ViewBuilder
     private var hotPage: some View {
-        if threads.isEmpty && topics.isEmpty && isLoading {
-            LoadingRow()
+        if threads.isEmpty && topics.isEmpty && isLoading && !isPullRefreshing {
+            Section {
+                ForEach(0..<5, id: \.self) { _ in HotRankSkeletonRow() }
+            } header: {
+                Text("热议话题")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(OolongTheme.inset, in: Capsule())
+            }
+            Section {
+                ForEach(0..<5, id: \.self) { _ in HotRankSkeletonRow() }
+            } header: {
+                Text("帖子榜")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(OolongTheme.inset, in: Capsule())
+            }
         }
         if threads.isEmpty && topics.isEmpty && !isLoading && errorMessage == nil {
             EmptyHint(title: "这里还没有内容", systemImage: "tray", detail: "下拉刷新试试")
@@ -395,9 +424,7 @@ struct ExploreView: View {
             }
         } else if forumRankingLoading {
             Section {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                ForEach(0..<5, id: \.self) { _ in ForumRankSkeletonRow() }
             } header: {
                 Text("吧榜")
                     .font(.subheadline.weight(.semibold))

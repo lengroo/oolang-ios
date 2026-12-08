@@ -302,15 +302,14 @@ struct ForumHomeView: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
 
             if loadingFollowed && followed.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在读取关注的吧…")
-                        .font(.footnote)
-                        .foregroundStyle(OolongTheme.secondaryText)
+                LazyVGrid(columns: gridColumns, spacing: 12) {
+                    ForEach(0..<(settings.followedGridColumns * 3), id: \.self) { _ in
+                        ForumGridSkeletonCell()
+                    }
                 }
-                .padding(.vertical, 6)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: OolongTheme.padding, bottom: 4, trailing: OolongTheme.padding))
             } else if let followedError {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(followedError)

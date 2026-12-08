@@ -40,6 +40,12 @@ struct UserProfileView: View {
     @State private var loadingTabs: Set<ProfileTab> = []
     /// Whether the current tab's posts are loading.
     private var isLoading: Bool { loadingTabs.contains(tab) }
+    /// A pull-to-refresh is running: the refresh control already spins, so
+    /// the skeleton stays off and the old list is not swapped for placeholders.
+    @State private var isPullRefreshing = false
+    /// The profile header itself is loading: the header is not drawn from the
+    /// tab's post load, so it needs its own flag for its skeleton.
+    @State private var isLoadingProfile = false
     @State private var errorMessage: String?
     @State private var showLogin = false
     @State private var isFollowing = false
@@ -80,6 +86,22 @@ struct UserProfileView: View {
 
     var body: some View {
         List {
+            if user == nil && isLoadingProfile && !isPullRefreshing {
+                Section {
+                    ProfileHeaderSkeleton()
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+
+                Section {
+                    SkeletonBar(height: 38, cornerRadius: 19)
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
+
             if let user {
                 Section {
                     header(user: user)
@@ -99,8 +121,8 @@ struct UserProfileView: View {
 
             Section {
                 if tab == .forums {
-                    if forums.isEmpty && forumsLoading {
-                        LoadingRow()
+                    if forums.isEmpty && forumsLoading && !isPullRefreshing {
+                        ForEach(0..<4, id: \.self) { _ in ProfileForumSkeletonRow() }
                     } else if forums.isEmpty && !forumsError {
                         EmptyHint(
                             title: "还没有关注吧",
@@ -120,8 +142,12 @@ struct UserProfileView: View {
                         LoadMoreButton { Task { await loadForums(reset: false) } }
                     }
                 } else {
-                    if currentPosts.isEmpty && isLoading {
-                        LoadingRow()
+                    if currentPosts.isEmpty && isLoading && !isPullRefreshing {
+                        if tab == .posts {
+                            ForEach(0..<4, id: \.self) { _ in ProfileReplySkeletonRow() }
+                        } else {
+                            ForEach(0..<4, id: \.self) { _ in FeedThreadSkeleton(verticalPadding: OolongTheme.rowPadding) }
+                        }
                     } else if currentPosts.isEmpty && hidePosts {
                         EmptyHint(
                             title: "该用户已隐藏动态",
@@ -179,7 +205,11 @@ struct UserProfileView: View {
         .background(OolongTheme.background)
         .navigationTitle(user?.displayName ?? "用户")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await reload() }
+        .refreshable {
+            isPullRefreshing = true
+            await reload()
+            isPullRefreshing = false
+        }
         .task {
             if !didLoad {
                 didLoad = true
@@ -440,6 +470,8 @@ struct UserProfileView: View {
     }
 
     private func reload() async {
+        isLoadingProfile = true
+        defer { isLoadingProfile = false }
         do {
             let freshProfile = try await ProtobufAPI.shared.userProfile(uid: uid)
             withAnimation(OolongMotion.settle) { profile = freshProfile }

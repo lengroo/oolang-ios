@@ -10,6 +10,9 @@ struct ForumThreadListView: View {
     @State private var page = 0
     @State private var hasMore = true
     @State private var isLoading = false
+    /// A pull-to-refresh is running: the refresh control already spins, so
+    /// the skeleton stays off and the old list is not swapped for placeholders.
+    @State private var isPullRefreshing = false
     @State private var errorMessage: String?
     @State private var toast: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -97,6 +100,18 @@ struct ForumThreadListView: View {
                         }
                     }
 
+                    // The header is still loading on the first open: a
+                    // skeleton in its shape, so the page does not jump when
+                    // the forum detail arrives.
+                    if forum == nil && isLoading && !isPullRefreshing {
+                        Section {
+                            ForumHeaderSkeleton()
+                                .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                        }
+                    }
+
                     // Pinned threads get their own foldable section above the list,
                     // and stay out of the main list below.
                     if !pinnedThreads.isEmpty {
@@ -181,8 +196,10 @@ struct ForumThreadListView: View {
                     }
 
                     Section {
-                        if threads.isEmpty && isLoading {
-                            LoadingRow()
+                        if threads.isEmpty && isLoading && !isPullRefreshing {
+                            ForEach(0..<5, id: \.self) { _ in
+                                FeedThreadSkeleton(verticalPadding: OolongTheme.rowPadding)
+                            }
                         } else if threads.isEmpty && errorMessage == nil {
                             EmptyHint(
                                 title: "这个吧还没有帖子",
@@ -302,7 +319,11 @@ struct ForumThreadListView: View {
                 .disabled(forum == nil)
             }
         }
-        .refreshable { await reload() }
+        .refreshable {
+            isPullRefreshing = true
+            await reload()
+            isPullRefreshing = false
+        }
         .task {
             if !sortApplied {
                 sortType = ForumSortStore.sortType(for: forumName, default: settings.defaultSortType)

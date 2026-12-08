@@ -29,6 +29,7 @@ struct SearchView: View {
     @State private var isLoading = false
     @State private var history: [String] = []
     @State private var suggestionTask: Task<Void, Never>?
+    @State private var viewerRequest: ViewerRequest?
 
     var body: some View {
         NavigationStack {
@@ -178,6 +179,9 @@ struct SearchView: View {
                     await loadSuggestions(value)
                 }
             }
+            .fullScreenCover(item: $viewerRequest) { request in
+                PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
+            }
         }
     }
 
@@ -272,6 +276,18 @@ struct SearchView: View {
                     .font(.footnote)
                     .foregroundStyle(OolongTheme.secondaryText)
                     .lineLimit(2)
+            }
+            if !item.pictures.isEmpty {
+                PreviewImageGrid(images: item.pictures) { index in
+                    viewerRequest = ViewerRequest(
+                        images: item.pictures,
+                        startIndex: index,
+                        threadId: item.threadId,
+                        forumId: item.forumId,
+                        loadReplies: settings.viewerLoadsReplyImages,
+                        loadSubReplies: settings.viewerLoadsSubReplyImages
+                    )
+                }
             }
             HStack(spacing: 8) {
                 if !item.forumName.isEmpty {

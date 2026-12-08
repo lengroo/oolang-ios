@@ -16,6 +16,9 @@ struct ThreadDetailView: View {
     @State private var totalPages = 1
     @State private var hasMore = true
     @State private var isLoading = false
+    /// A pull-to-refresh is running: the refresh control already spins, so
+    /// the skeleton stays off and the old floors are not swapped for placeholders.
+    @State private var isPullRefreshing = false
     @State private var errorMessage: String?
     @State private var toast: String?
     @State private var sortType = 0
@@ -225,7 +228,11 @@ struct ThreadDetailView: View {
                 .accessibilityLabel("更多操作")
             }
         }
-        .refreshable { await reload() }
+        .refreshable {
+            isPullRefreshing = true
+            await reload()
+            isPullRefreshing = false
+        }
         .task {
             if !sortApplied {
                 // 热门 is the server's ranking; an offline page opens in 正序 instead.
@@ -370,10 +377,12 @@ struct ThreadDetailView: View {
                         replyHeaderRow
                     }
 
-                    if posts.isEmpty && isLoading {
-                        // The first load is a full-page spinner, not an inline row.
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: 400)
+                    if posts.isEmpty && isLoading && !isPullRefreshing {
+                        // The first load is a skeleton in the page's shape —
+                        // the opening post, the pills, the reply header and
+                        // three floors — not a bare spinner, so the page does
+                        // not jump when the floors arrive.
+                        ThreadDetailSkeleton()
                             .transition(.opacity)
                     }
 

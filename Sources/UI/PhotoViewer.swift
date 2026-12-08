@@ -382,7 +382,7 @@ struct PhotoViewer: View {
                         let hi = min(images.count - 1, index + 1)
                         HStack(spacing: 0) {
                             ForEach(lo...hi, id: \.self) { offset in
-                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop, isCurrent: offset == index, dismissDragging: dismissActive)
+                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop, isCurrent: offset == index)
                                     .frame(width: proxy.size.width, height: proxy.size.height)
                             }
                         }
@@ -399,7 +399,7 @@ struct PhotoViewer: View {
             }
             .offset(dismissOffset)
             .simultaneousGesture(pageDrag(width: proxy.size.width))
-            .simultaneousGesture(dismissGesture(height: proxy.size.height))
+            .simultaneousGesture(dismissGesture())
             .overlay(alignment: .center) {
                 if let notice {
                     Text(notice)
@@ -470,7 +470,7 @@ struct PhotoViewer: View {
     /// randomly not working. Upward drags belong to the long picture's scroll, so
     /// those never start a close; a long picture scrolled down blocks it until it
     /// is back at the top, and zooming cancels it.
-    private func dismissGesture(height: CGFloat) -> some Gesture {
+    private func dismissGesture() -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
                 if zoomed || dismissClosing || images.isEmpty {
@@ -506,16 +506,12 @@ struct PhotoViewer: View {
                 let velocityY = (value.predictedEndTranslation.height - t.height) * 4
                 if t.height > 96 || velocityY > 900 {
                     dismissClosing = true
-                    // Fast, and it keeps the finger's velocity: a fling flies off,
-                    // a gentle release still settles in ~0.25s. The old 0.3s
-                    // critically damped spring crawled to the end, which read as slow.
-                    withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.85, blendDuration: 0)) {
-                        dismissOffset = CGSize(width: t.width, height: height)
-                    }
-                    Task {
-                        try? await Task.sleep(nanoseconds: 220_000_000)
-                        dismiss()
-                    }
+                    // Close now: the system slide-down is the reverse of the
+                    // slide-up that opened it, from where the finger left it.
+                    // The old detached Task slept, then dismissed while the
+                    // slide spring was still running, which sometimes crashed
+                    // the app on drag-close.
+                    dismiss()
                 } else {
                     withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.9, blendDuration: 0)) {
                         dismissOffset = .zero
@@ -638,9 +634,6 @@ struct PhotoPage: View {
     /// Whether this page is the one showing: only it reports its scroll, so a
     /// neighbour kept alive by the strip never stands in for it.
     let isCurrent: Bool
-    /// Whether a drag-to-close is in progress: the long picture's scroll
-    /// stops while the viewer slides, so its bounce never fights the slide.
-    let dismissDragging: Bool
     /// The picture's real size once loaded, in points: the decoded width and
     /// height are often 0, so without this a long picture looks ordinary and
     /// opens whole-scaled instead of from the top.
@@ -681,7 +674,6 @@ struct PhotoPage: View {
                             }
                         )
                 }
-                .scrollDisabled(dismissDragging)
                 .coordinateSpace(name: "photoScroll")
                 .onPreferenceChange(ScrollTopKey.self) { minY in
                     guard isCurrent, let minY else { return }
