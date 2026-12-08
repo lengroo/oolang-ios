@@ -258,8 +258,9 @@ struct PhotoViewer: View {
     @State private var nextReplyPage = 1
     @State private var repliesExhausted = false
     @State private var loadingReplies = false
-    /// Picture addresses the viewer already shows, so a fetched page never re-adds one.
-    @State private var knownImageURLs: Set<String>
+    /// What the viewer already shows, as every address each picture is known
+    /// by, so a fetched page never re-adds one — see imageTokens.
+    @State private var knownImageTokens: Set<String>
 
     @Environment(\.dismiss) private var dismiss
     @State private var notice: String?
@@ -271,8 +272,25 @@ struct PhotoViewer: View {
         self.loadReplies = loadReplies
         self.loadSubReplies = loadSubReplies
         _images = State(initialValue: images)
-        _knownImageURLs = State(initialValue: Set(images.compactMap { $0.imageURL?.absoluteString }))
+        _knownImageTokens = State(initialValue: Set(images.flatMap { Self.imageTokens($0) }))
         _index = State(initialValue: min(max(0, startIndex), max(0, images.count - 1)))
+    }
+
+    /// Every address one picture is known by, plus each address's file name:
+    /// the same picture reaches the viewer through different responses — the
+    /// list's media carries src/bigSrc/originSrc while the thread page's
+    /// PbContent adds cdnSrc/bigCdnSrc — so the one preferred address cannot
+    /// tell two copies apart, and the replies' pictures repeated the post's
+    /// pictures once. Two pictures are the same picture when these sets meet.
+    private static func imageTokens(_ content: RichContent) -> Set<String> {
+        var tokens = Set<String>()
+        for raw in [content.bigCdnSrc, content.cdnSrc, content.bigSrc, content.src, content.originSrc] where !raw.isEmpty {
+            tokens.insert(raw)
+            if let name = URL(string: raw)?.lastPathComponent, !name.isEmpty {
+                tokens.insert(name)
+            }
+        }
+        return tokens
     }
 
     private var current: RichContent? {
@@ -301,11 +319,11 @@ struct PhotoViewer: View {
                 extra.append(contentsOf: page.posts.flatMap { $0.subPosts.flatMap { $0.images } })
             }
             let fresh = extra.filter { content in
-                guard let url = content.imageURL?.absoluteString else { return false }
-                return !knownImageURLs.contains(url)
+                let tokens = Self.imageTokens(content)
+                return !tokens.isEmpty && tokens.isDisjoint(with: knownImageTokens)
             }
             if !fresh.isEmpty {
-                knownImageURLs.formUnion(fresh.compactMap { $0.imageURL?.absoluteString })
+                knownImageTokens.formUnion(fresh.flatMap { Self.imageTokens($0) })
                 images.append(contentsOf: fresh)
             }
             if page.page.hasMore, !page.posts.isEmpty {
