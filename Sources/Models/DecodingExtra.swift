@@ -125,6 +125,7 @@ extension PbDecode {
         var forumName = ""
         var title = ""
         var contents: [RichContent] = []
+        var contentTimes: [Int] = []
         var replyNum = 0
         var agreeNum = 0
         var media: [RichContent] = []
@@ -138,7 +139,10 @@ extension PbDecode {
             case (5, .varint): createTime = Int(reader.readUInt32())
             case (6, .lengthDelimited): forumName = reader.readString()
             case (7, .lengthDelimited): title = reader.readString()
-            case (8, .lengthDelimited): contents.append(userPostContent(reader.readBytes()))
+            case (8, .lengthDelimited):
+                let decoded = userPostContent(reader.readBytes())
+                contents.append(decoded.content)
+                contentTimes.append(decoded.createTime)
             case (17, .varint): replyNum = Int(reader.readUInt32())
             case (37, .varint): agreeNum = Int(reader.readInt32())
             // PostInfoList.media 16: the thread's pictures, decoded the same way
@@ -155,37 +159,44 @@ extension PbDecode {
             default: reader.skip(tag.wire)
             }
         }
+        // A reply item's date is its reply's time, not the thread's: upstream
+        // shows each reply's create_time, and the list's field 5 is the thread's.
+        let replyTime = contentTimes.max() ?? 0
         return UserPostItem(
             forumId: forumId, threadId: threadId, postId: postId, isThread: isThread,
-            createTime: createTime, forumName: forumName, title: title,
+            createTime: !isThread && replyTime > 0 ? replyTime : createTime, forumName: forumName, title: title,
             contents: contents, replyNum: replyNum, agreeNum: agreeNum,
             media: media, hasAgree: hasAgree
         )
     }
 
-    /// tieba.PostInfoContent — a run of a user post.
-    static func userPostContent(_ bytes: [UInt8]) -> RichContent {
+    /// tieba.PostInfoContent — one of a user's replies in a thread. The reply's
+    /// own text lives one level down, in post_content (field 1, repeated
+    /// Abstract); the old decoder read this message as if it were PbContent, so
+    /// field 1 (a nested message, not a varint type) and field 2 (create_time,
+    /// not text) both missed, every reply decoded to empty text, and the profile
+    /// reply tab showed the thread title with no reply under it. Upstream reads
+    /// the same field through List<Abstract>.abstractText: text runs (types 0
+    /// and 4), spaces collapsed. The reply's own create_time (field 2) comes
+    /// back too: a reply item's date is its reply's time, not the thread's.
+    static func userPostContent(_ bytes: [UInt8]) -> (content: RichContent, createTime: Int) {
         var reader = ProtoReader(bytes)
-        var type = 0
         var text = ""
-        var src = ""
-        var bigSrc = ""
-        var cdnSrc = ""
-        var bigCdnSrc = ""
+        var createTime = 0
         while let tag = reader.nextTag() {
             switch (tag.field, tag.wire) {
-            case (1, .varint): type = Int(reader.readInt32())
-            case (2, .lengthDelimited): text = reader.readString()
-            case (4, .lengthDelimited): src = reader.readString()
-            case (6, .lengthDelimited): bigSrc = reader.readString()
-            case (8, .lengthDelimited): cdnSrc = reader.readString()
-            case (9, .lengthDelimited): bigCdnSrc = reader.readString()
+            case (1, .lengthDelimited):
+                let run = abstract(reader.readBytes())
+                if run.type == 0 || run.type == 4 {
+                    text += run.text.replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression)
+                }
+            case (2, .varint): createTime = Int(reader.readUInt32())
             default: reader.skip(tag.wire)
             }
         }
-        return RichContent(
-            type: type, text: text, link: "", src: src, bigSrc: bigSrc,
-            width: 0, height: 0, cdnSrc: cdnSrc, bigCdnSrc: bigCdnSrc
+        return (
+            RichContent(type: 0, text: text, link: "", src: "", bigSrc: "", width: 0, height: 0, cdnSrc: "", bigCdnSrc: ""),
+            createTime
         )
     }
 

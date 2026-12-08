@@ -65,6 +65,9 @@ struct ThreadDetailView: View {
 
     /// The floor whose replies open on their own page, when 楼中楼样式 is 经典.
     @State private var subPostsFloor: PostModel?
+    /// The floor to scroll to after a reply of mine lands on the last page:
+    /// set once the new floor is in the list, consumed by scrollContent.
+    @State private var scrollToPostId: Int64?
 
     /// seeLz opens the thread showing only the original poster; initialSortType overrides
     /// the default sort (0 正序 / 1 倒序 / 2 热门） — both from the 收藏页的打开设置.
@@ -249,7 +252,9 @@ struct ThreadDetailView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .composer(let replyTo):
-                ReplyComposer(threadId: current.id, forumId: forumId, forumName: forumName, replyTo: replyTo)
+                ReplyComposer(threadId: current.id, forumId: forumId, forumName: forumName, replyTo: replyTo, onSent: { result in
+                    Task { await didSendReply(result, replyTo: replyTo) }
+                })
                     .environmentObject(account)
             case .login:
                 WebLoginView().environmentObject(account)
@@ -299,10 +304,17 @@ struct ThreadDetailView: View {
     }
 
     private var scrollContent: some View {
-        ScrollView {
-            threadContent
+        ScrollViewReader { proxy in
+            ScrollView {
+                threadContent
+            }
+            .background(OolongTheme.background)
+            .onChange(of: scrollToPostId) { id in
+                guard let id else { return }
+                withAnimation(OolongMotion.settle) { proxy.scrollTo(id, anchor: .bottom) }
+                scrollToPostId = nil
+            }
         }
-        .background(OolongTheme.background)
     }
 
     /// The scrollable thread: the opening post, the poll, the pills, the floors.
@@ -652,6 +664,50 @@ struct ThreadDetailView: View {
         await loadMore(refresh: true)
     }
 
+    /// After a reply lands on the server, show it — upstream does the same
+    /// through SentReplies → onReplySent. A reply under a floor refreshes that
+    /// floor's sub-posts where they are shown inline (classic style keeps them
+    /// on their own page, so there is nothing to refresh here — opening that
+    /// page fetches them fresh); a new floor is fetched on the last page, then
+    /// scrolled into view.
+    private func didSendReply(_ result: AddPostResult, replyTo: PostModel?) async {
+        showToast("已回复")
+        if let replyTo {
+            if expanded[replyTo.id] != nil || settings.subPostStyle != "classic" {
+                await expandFloor(replyTo)
+            }
+            return
+        }
+        guard !offline else { return }
+        if sortType == 0 {
+            await loadLatestFloor()
+            guard result.postId != 0 else { return }
+            // Let the new floor lay out before scrolling to it.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            scrollToPostId = result.postId
+        } else {
+            // Newest-first and hottest-first put the new floor at the top, not the
+            // end: a plain refresh of the first page shows it.
+            await reload()
+        }
+    }
+
+    /// Fetches the thread's last page again, fresh: the new floor is there, and
+    /// the page cache would otherwise hand back the page from before the reply.
+    /// If the reply opened a new page, hasMore stays true and the next load
+    /// picks it up.
+    private func loadLatestFloor() async {
+        if hasMore {
+            await jumpToPage(totalPages)
+            if hasMore { await loadMore() }
+        } else {
+            page = max(0, totalPages - 1)
+            hasMore = true
+            await loadMore(refresh: true)
+            if hasMore { await loadMore() }
+        }
+    }
+
     private func loadMore(refresh: Bool = false) async {
         guard !isLoading, hasMore else { return }
         isLoading = true
@@ -677,7 +733,7 @@ struct ThreadDetailView: View {
                     page: next,
                     seeLz: onlyAuthor,
                     sortType: sortType,
-                    refresh: refresh && next == 1
+                    refresh: refresh
                 )
             }
             if let thread = result.thread, thread.id != 0 { threadInfo = thread }

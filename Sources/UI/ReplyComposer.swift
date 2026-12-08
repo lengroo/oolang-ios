@@ -7,6 +7,10 @@ struct ReplyComposer: View {
     let forumId: Int64
     let forumName: String
     let replyTo: PostModel?
+    /// Called after the reply is on the server, before the sheet closes, so the
+    /// thread page can show it — without this the new reply only appears after
+    /// a manual refresh.
+    let onSent: ((AddPostResult) -> Void)?
 
     @EnvironmentObject private var account: AccountModel
     @Environment(\.dismiss) private var dismiss
@@ -29,11 +33,12 @@ struct ReplyComposer: View {
         !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    init(threadId: Int64, forumId: Int64, forumName: String, replyTo: PostModel?) {
+    init(threadId: Int64, forumId: Int64, forumName: String, replyTo: PostModel?, onSent: ((AddPostResult) -> Void)? = nil) {
         self.threadId = threadId
         self.forumId = forumId
         self.forumName = forumName
         self.replyTo = replyTo
+        self.onSent = onSent
     }
 
     var body: some View {
@@ -200,7 +205,7 @@ struct ReplyComposer: View {
         defer { isSending = false }
         do {
             let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            _ = try await OolongAPI.shared.addPost(
+            let result = try await OolongAPI.shared.addPost(
                 threadId: threadId,
                 forumId: forumId,
                 forumName: forumName,
@@ -213,6 +218,7 @@ struct ReplyComposer: View {
                 vcodeType: captchaAnswer?.vcodeType
             )
             captchaAnswer = nil
+            onSent?(result)
             dismiss()
         } catch let error as CaptchaRequired {
             // The post waits on the verification; the answer retries it from the sheet.
