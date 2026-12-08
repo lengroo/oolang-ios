@@ -63,6 +63,10 @@ struct MeView: View {
                     }
                 }
                 .padding(16)
+                // The floating pill covers this page's last row: the tab
+                // bar's 84 pt safe-area inset does not reach this ScrollView
+                // on device, so the page carries its own clearance for it.
+                .padding(.bottom, 84)
             }
             .background(OolongTheme.background)
             .toolbar {
