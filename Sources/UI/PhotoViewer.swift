@@ -219,8 +219,9 @@ struct ViewerRequest: Identifiable {
 
 /// Full-screen pictures: pinch and double-tap to zoom, swipe left or right to switch pictures,
 /// long pictures scroll as a whole, and the current one saves to the photo library.
-/// Close with the × button, or drag the picture down: it follows the finger, shrinks
-/// and fades, and lets go past 96 pt (or flung down fast) to close, the way upstream does.
+/// Close with the × button, or drag the picture down: the whole viewer follows the
+/// finger and slides off the bottom — the reverse of the slide-up that opened it,
+/// no shrink and no fade — and lets go past 96 pt (or flung down fast) to close.
 ///
 /// The pager is a hand-rolled horizontal strip, not TabView(.page): the TabView's pages
 /// stayed black on the first presentation (the viewer opened empty and only later opens
@@ -337,13 +338,11 @@ struct PhotoViewer: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // How far down the drag-to-close has carried the picture: it shrinks
-            // up to 45% and the black fades, the way upstream's viewer does.
-            let dragDown = max(0, dismissOffset.height)
-            let dismissScale = 1 - min(dragDown / proxy.size.height, 1) * 0.45
-            let dismissFade = min(abs(dismissOffset.height) / (proxy.size.height * 0.5), 1)
+            // Drag-to-close is the reverse of the slide-up that opened the viewer:
+            // the whole viewer — black, picture and bars — slides down together,
+            // full size and opaque, so the page underneath is uncovered from the top.
             ZStack {
-                Color.black.opacity(1 - dismissFade).ignoresSafeArea()
+                Color.black.ignoresSafeArea()
 
                 Group {
                     if images.isEmpty {
@@ -367,7 +366,7 @@ struct PhotoViewer: View {
                         let hi = min(images.count - 1, index + 1)
                         HStack(spacing: 0) {
                             ForEach(lo...hi, id: \.self) { offset in
-                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop)
+                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop, isCurrent: offset == index)
                                     .frame(width: proxy.size.width, height: proxy.size.height)
                             }
                         }
@@ -381,9 +380,8 @@ struct PhotoViewer: View {
                         bottomBar
                     }
                 }
-                .offset(dismissOffset)
-                .scaleEffect(dismissScale, anchor: .center)
             }
+            .offset(dismissOffset)
             .simultaneousGesture(pageDrag(width: proxy.size.width))
             .simultaneousGesture(dismissGesture(height: proxy.size.height))
             .overlay(alignment: .center) {
@@ -448,12 +446,14 @@ struct PhotoViewer: View {
             }
     }
 
-    /// Drag down to close, the way upstream's viewer does: a clearly downward drag
-    /// carries the picture with the finger (shrinking it, fading the black) and,
-    /// let go past 96 pt or flung down fast, closes; otherwise it springs back.
-    /// Horizontal drags belong to the pager and upward drags to the long picture's
-    /// scroll, so those never start a close; a long picture scrolled down blocks
-    /// it until it is back at the top, and zooming cancels it.
+    /// Drag down to close: a downward drag carries the whole viewer with the finger
+    /// and, let go past 96 pt or flung down fast, slides it off the bottom (the
+    /// reverse of the slide-up that opened it); otherwise it springs back.
+    /// The pager takes drags more horizontal than vertical, so the split is at 45°:
+    /// a diagonal drag used to start neither gesture, which read as the close
+    /// randomly not working. Upward drags belong to the long picture's scroll, so
+    /// those never start a close; a long picture scrolled down blocks it until it
+    /// is back at the top, and zooming cancels it.
     private func dismissGesture(height: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
@@ -476,7 +476,7 @@ struct PhotoViewer: View {
                     return
                 }
                 guard longAtTop else { return }
-                guard t.height > 10, abs(t.height) > abs(t.width) * 1.5 else { return }
+                guard t.height > 10, abs(t.height) > abs(t.width) else { return }
                 dismissActive = true
                 dismissOffset = t
             }
@@ -616,6 +616,9 @@ struct PhotoPage: View {
     /// Whether the long picture's scroll (when this page is one) is at its top.
     /// Written by the page showing, read by the viewer's drag-to-close.
     @Binding var scrollAtTop: Bool
+    /// Whether this page is the one showing: only it reports its scroll, so a
+    /// neighbour kept alive by the strip never stands in for it.
+    let isCurrent: Bool
     /// The picture's real size once loaded, in points: the decoded width and
     /// height are often 0, so without this a long picture looks ordinary and
     /// opens whole-scaled instead of from the top.
@@ -648,29 +651,44 @@ struct PhotoPage: View {
                         .frame(maxWidth: .infinity)
                         .background(
                             GeometryReader { proxy in
-                                Color.clear.preference(key: ScrollTopKey.self, value: proxy.frame(in: .named("photoScroll")).minY)
+                                // Only the page showing reports its scroll: the strip
+                                // keeps the neighbours alive too, and their scroll
+                                // positions used to overwrite this flag, so a close
+                                // randomly did nothing after paging past a long picture.
+                                Color.clear.preference(key: ScrollTopKey.self, value: isCurrent ? proxy.frame(in: .named("photoScroll")).minY : nil)
                             }
                         )
                 }
                 .coordinateSpace(name: "photoScroll")
                 .onPreferenceChange(ScrollTopKey.self) { minY in
+                    guard isCurrent, let minY else { return }
                     scrollMinY = minY
                     scrollAtTop = minY >= -1
                 }
-                .onAppear { scrollAtTop = scrollMinY >= -1 }
+                .onAppear { if isCurrent { scrollAtTop = scrollMinY >= -1 } }
+                .onChange(of: isCurrent) { value in
+                    if value { scrollAtTop = scrollMinY >= -1 }
+                }
             } else {
                 ZoomableImage(url: content.imageURL, zoomed: $zoomed, onLoaded: { image in loadedSize = image.size })
-                    .onAppear { scrollAtTop = true }
+                    .onAppear { if isCurrent { scrollAtTop = true } }
+                    .onChange(of: isCurrent) { value in
+                        if value { scrollAtTop = true }
+                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// The top of a long picture's scroll content, in its scroll view's coordinates.
+/// The top of the long picture showing, in its scroll view's coordinates:
+/// nil when no long picture is showing, so a neighbour's scroll never stands
+/// in for the showing picture's (the preference merges every live page).
 private struct ScrollTopKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    static var defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() { value = next }
+    }
 }
 
 /// A picture that zooms: pinch, and double-tap to go between fit and 2.5×.
@@ -686,13 +704,15 @@ struct ZoomableImage: View {
 
     var body: some View {
         Group {
-            if scale > 1 {
+            if scale > 1.05 {
                 page.simultaneousGesture(panGesture)
             } else {
                 page
             }
         }
-        .onChange(of: scale) { value in zoomed = value > 1.01 }
+        // A pinch that ends barely zoomed (1.01–1.05×) looks unzoomed but used to
+        // keep `zoomed` true, which blocked drag-to-close until the next page.
+        .onChange(of: scale) { value in zoomed = value > 1.05 }
     }
 
     /// The picture, zoom and double-tap. The pan drag is NOT attached here: body adds it only
@@ -709,7 +729,7 @@ struct ZoomableImage: View {
                         scale = min(4, max(1, baseScale * value))
                     }
                     .onEnded { _ in
-                        if scale <= 1.01 {
+                        if scale <= 1.05 {
                             withAnimation(OolongMotion.snap) { reset() }
                         } else { baseScale = scale }
                     }
