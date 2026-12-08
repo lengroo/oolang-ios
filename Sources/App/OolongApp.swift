@@ -115,6 +115,15 @@ struct RootView: View {
         }
     }
 
+    /// Whether the selected tab is on its root page: only then does a swipe
+    /// switch tabs. A pushed page owns the swipe — it must pop back, not
+    /// switch tabs — so this gate belongs on both ends of the gesture: the
+    /// onChanged gate alone only stops the pages following the finger, and a
+    /// swipe that travelled far enough still committed in onEnded.
+    private var isAtTabRoot: Bool {
+        (router.tabDepths[router.selectedTab] ?? 0) == 0 && router.openPushes.isEmpty
+    }
+
     /// The tab swipe, on the pager itself — the way upstream's pager owns
     /// the gesture. It runs alongside the lists' scroll, so vertical
     /// scrolling is untouched; only a clearly horizontal, far-enough swipe
@@ -131,8 +140,7 @@ struct RootView: View {
                 // Only the tab's root page swipes: a pushed page must stay on
                 // the system's back gesture. The depth rule is the same one
                 // that hides the floating bar.
-                guard (router.tabDepths[router.selectedTab] ?? 0) == 0,
-                      router.openPushes.isEmpty else { return }
+                guard isAtTabRoot else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 // The swipe locks to horizontal once it starts: before it
@@ -153,6 +161,11 @@ struct RootView: View {
                 dragOffset = max(-pageWidth, min(pageWidth, dx))
             }
             .onEnded { value in
+                // A pushed page owns the swipe: it must pop, not switch tabs.
+                guard isAtTabRoot else {
+                    snapBack()
+                    return
+                }
                 // A fling commits on its predicted end, not just on how far
                 // the finger travelled: a quick flick over a short distance
                 // still moves to the next tab, the way upstream's pager does.
