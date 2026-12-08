@@ -21,7 +21,9 @@ private enum ProfileTab: String, Hashable, CaseIterable {
 /// action button, facts), a capsule tab row, and one list per tab.
 struct UserProfileView: View {
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.heroNamespace) private var heroNamespace
     let uid: Int64
 
     @EnvironmentObject private var account: AccountModel
@@ -194,14 +196,17 @@ struct UserProfileView: View {
                 ThreadDetailView(thread: thread, forumName: thread.forumName)
             }
         }
+        .animation(OolongMotion.page, value: rowActions.selectedThread != nil)
         .navigationDestination(isPresented: $showFollows) {
             UserFollowsView(uid: uid, initialFans: followsFans)
         }
+        .animation(OolongMotion.page, value: showFollows)
         .navigationDestination(isPresented: $showEdit) {
             if let user {
                 EditProfileView(user: user, uid: uid) { Task { await reload() } }
             }
         }
+        .animation(OolongMotion.page, value: showEdit)
         .fullScreenCover(item: $viewerRequest) { request in
             PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
         }
@@ -221,6 +226,22 @@ struct UserProfileView: View {
                 }
             }
         }
+        // The avatar hero (upstream's pageHero): the profile's avatar starts at
+        // the row avatar's frame and flies to this header. The handoff is
+        // deferred a frame, so the avatar is laid out at the row first — doing
+        // it synchronously would leave nothing to fly from.
+        .onAppear {
+            Task { @MainActor in
+                withAnimation(OolongMotion.page) { router.heroProfileUid = uid }
+            }
+        }
+        .onDisappear {
+            Task { @MainActor in
+                withAnimation(OolongMotion.page) {
+                    if router.heroProfileUid == uid { router.heroProfileUid = nil }
+                }
+            }
+        }
         .modifier(PushDepthReporter())
     }
 
@@ -230,6 +251,7 @@ struct UserProfileView: View {
     private func header(user: TiebaUser) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             AvatarView(url: user.portraitBigURL, name: user.displayName, size: 80, ring: true)
+                .modifier(PageHeroAvatar(userId: uid, namespace: heroNamespace, isSource: false, heroUid: router.heroProfileUid))
 
             HStack(spacing: 6) {
                 Text(user.displayName)

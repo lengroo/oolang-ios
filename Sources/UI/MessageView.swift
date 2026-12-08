@@ -149,7 +149,11 @@ struct MessageView: View {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)
                 }
             }
+            .animation(OolongMotion.page, value: selectedThread != nil)
         }
+        // Pages slide on upstream's page spring (Motion.page: damping 1, 0.35s),
+        // not the system's ease — the push and the pop both follow it.
+        .animation(OolongMotion.page, value: path)
         .appFontSize()
     }
 

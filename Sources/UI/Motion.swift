@@ -93,3 +93,47 @@ struct ToggleIcon: View {
         .animation(checked ? OolongMotion.pop : OolongMotion.dismiss, value: checked)
     }
 }
+
+/// The shared namespace for page heroes (upstream's pageHero in
+/// navigation/transition/PageOrigins.kt): an avatar in a list and the same avatar
+/// in the profile it opens share one, so the avatar flies between them while the
+/// page slides in around it. Set once at the root; nil in previews, where there
+/// is no root to provide it.
+private struct HeroNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var heroNamespace: Namespace.ID? {
+        get { self[HeroNamespaceKey.self] }
+        set { self[HeroNamespaceKey.self] = newValue }
+    }
+}
+
+/// Upstream's pageHero as a matched-geometry effect: the avatar flies from the
+/// row that opened the profile into the profile's header (and back), while the
+/// page itself slides as usual. The source fades out while its profile is open,
+/// so the two ends cross-fade instead of showing twice, the way upstream fades
+/// one end into the other (HeroFade).
+///
+/// The source drops its effect once the profile has appeared (Router.heroProfileUid
+/// is set from the profile's onAppear, deferred a frame so the avatar starts at
+/// the row's frame and flies to the header). Without that the destination would
+/// stay glued to the row's frame, because a NavigationStack keeps the page
+/// underneath mounted.
+struct PageHeroAvatar: ViewModifier {
+    let userId: Int64
+    let namespace: Namespace.ID?
+    let isSource: Bool
+    let heroUid: Int64?
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content
+                .matchedGeometryEffect(id: "profile-avatar-\(userId)", in: namespace, isSource: isSource && heroUid != userId)
+                .opacity(isSource && heroUid == userId ? 0 : 1)
+        } else {
+            content
+        }
+    }
+}

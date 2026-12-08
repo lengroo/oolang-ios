@@ -79,6 +79,7 @@ struct ThreadStoreView: View {
                 ThreadDetailView(thread: thread, forumName: thread.forumName)
             }
         }
+        .animation(OolongMotion.page, value: rowActions.selectedThread != nil)
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
 
         .modifier(PushDepthReporter())

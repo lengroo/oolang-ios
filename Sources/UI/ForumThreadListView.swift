@@ -336,6 +336,7 @@ struct ForumThreadListView: View {
                 ThreadDetailView(thread: thread, forumName: forumName)
             }
         }
+        .animation(OolongMotion.page, value: rowActions.selectedThread != nil)
         .sheet(isPresented: $rowActions.showLogin) { WebLoginView().environmentObject(account) }
         .sheet(item: $sheet) { sheet in
             switch sheet {

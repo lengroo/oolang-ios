@@ -41,6 +41,10 @@ struct RootView: View {
     @State private var tab = 0
     @State private var mountedTabs: Set<Int> = [0]
     @State private var showSearch = false
+    /// The shared namespace for page heroes (upstream's pageHero): an avatar in
+    /// a list and the same avatar in the profile it opens fly between each
+    /// other through this while the page slides.
+    @Namespace private var heroNamespace
     /// The in-progress swipe's translation, owned by this view — not by the
     /// Router. It used to live on Router as a @Published property, and every
     /// drag event then re-rendered all four tab views (they all observe
@@ -304,6 +308,7 @@ struct RootView: View {
             .allowsHitTesting(showBar)
             .animation(.easeInOut(duration: 0.25), value: showBar)
         }
+        .environment(\.heroNamespace, heroNamespace)
         .task {
             await account.refreshUser()
         }

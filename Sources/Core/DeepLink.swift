@@ -91,6 +91,11 @@ final class Router: ObservableObject {
     /// The forum the 逛吧 tab should open, and the thread it should push after it.
     @Published var forumToOpen: String?
     @Published var threadToOpen: Int64?
+    /// The uid whose profile is open, for the avatar hero (upstream's pageHero):
+    /// the row avatar with this uid drops its shared-geometry effect and fades
+    /// out, so the same avatar in the profile header flies in from the row
+    /// instead of the two showing at once. Nil when no profile is open.
+    @Published var heroProfileUid: Int64?
 
     private init() {}
 

@@ -249,6 +249,7 @@ struct ExploreView: View {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)
                 }
             }
+            .animation(OolongMotion.page, value: rowActions.selectedThread != nil)
             .fullScreenCover(item: $viewerRequest) { request in
                 PhotoViewer(images: request.images, startIndex: request.startIndex, threadId: request.threadId, forumId: request.forumId, loadReplies: request.loadReplies, loadSubReplies: request.loadSubReplies)
             }
@@ -256,6 +257,9 @@ struct ExploreView: View {
                 VideoViewer(video: item.video, title: item.title)
             }
         }
+        // Pages slide on upstream's page spring (Motion.page: damping 1, 0.35s),
+        // not the system's ease — the push and the pop both follow it.
+        .animation(OolongMotion.page, value: path)
         .appFontSize()
     }
 

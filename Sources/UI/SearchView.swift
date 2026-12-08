@@ -6,6 +6,8 @@ import SwiftUI
 /// tab: it adds a close button, since there is no tab to go back to.
 struct SearchView: View {
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
+    @Environment(\.heroNamespace) private var heroNamespace
     var onClose: (() -> Void)? = nil
     enum Kind: String, CaseIterable {
         case thread = "帖子"
@@ -243,6 +245,7 @@ struct SearchView: View {
                 } label: {
                     HStack(spacing: 12) {
                         AvatarView(url: user.portraitURL, name: user.displayName, size: 44, ring: true)
+                            .modifier(PageHeroAvatar(userId: user.id, namespace: heroNamespace, isSource: true, heroUid: router.heroProfileUid))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(user.displayName).font(.subheadline.weight(.semibold))
                             if !user.intro.isEmpty {

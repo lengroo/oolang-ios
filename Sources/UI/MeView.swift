@@ -98,12 +98,15 @@ struct MeView: View {
             .navigationDestination(isPresented: $showThemeSelection) {
                 ThemeSelectionView()
             }
+            .animation(OolongMotion.page, value: showThemeSelection)
             .navigationDestination(isPresented: $showProfile) {
                 UserProfileView(uid: account.session?.uidValue ?? 0)
             }
+            .animation(OolongMotion.page, value: showProfile)
             .navigationDestination(isPresented: $showFollows) {
                 UserFollowsView(uid: account.session?.uidValue ?? 0, initialFans: followsFans)
             }
+            .animation(OolongMotion.page, value: showFollows)
             .task {
                 await account.refreshUser()
                 await loadStats()
@@ -113,6 +116,9 @@ struct MeView: View {
             .onChange(of: path) { _ in router.tabDepths[3] = path.count }
             .onAppear { router.tabDepths[3] = path.count }
         }
+        // Pages slide on upstream's page spring (Motion.page: damping 1, 0.35s),
+        // not the system's ease — the push and the pop both follow it.
+        .animation(OolongMotion.page, value: path)
         .appFontSize()
     }
 

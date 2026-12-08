@@ -224,8 +224,10 @@ struct ViewerRequest: Identifiable {
 ///
 /// The pager is a hand-rolled horizontal strip, not TabView(.page): the TabView's pages
 /// stayed black on the first presentation (the viewer opened empty and only later opens
-/// showed pictures), so paging is now an explicit drag on this view and every page is a
-/// plain view in the strip. While a picture is zoomed the drag pans it instead of paging.
+/// showed pictures), so paging is now an explicit drag on this view. The strip itself is
+/// a plain HStack over a three-page window (the picture showing plus its neighbours),
+/// not a LazyHStack: the lazy strip showed the first picture again after a swipe to the
+/// next one. While a picture is zoomed the drag pans it instead of paging.
 struct PhotoViewer: View {
     /// The pictures the viewer shows; the replies' pictures can be appended once it appears.
     @State private var images: [RichContent]
@@ -336,13 +338,22 @@ struct PhotoViewer: View {
                                 .foregroundStyle(.white.opacity(0.7))
                         }
                     } else {
-                        LazyHStack(spacing: 0) {
-                            ForEach(Array(images.enumerated()), id: \.offset) { offset, content in
-                                PhotoPage(content: content, zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop)
+                        // Only the current picture and its neighbours are real
+                        // views: the LazyHStack plus a manual offset showed the
+                        // wrong picture after a swipe (the lazy container kept
+                        // the first page's view for the newly visible slot), so
+                        // the strip is a plain HStack over a three-page window.
+                        // Each page keeps its own image offset as its identity,
+                        // so a page that stays in the window keeps its picture.
+                        let lo = max(0, index - 1)
+                        let hi = min(images.count - 1, index + 1)
+                        HStack(spacing: 0) {
+                            ForEach(lo...hi, id: \.self) { offset in
+                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop)
                                     .frame(width: proxy.size.width, height: proxy.size.height)
                             }
                         }
-                        .offset(x: -CGFloat(index) * proxy.size.width + dragX)
+                        .offset(x: -CGFloat(index - lo) * proxy.size.width + dragX)
                         .ignoresSafeArea()
                     }
 

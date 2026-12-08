@@ -311,8 +311,15 @@ struct ThreadDetailView: View {
             .background(OolongTheme.background)
             .onChange(of: scrollToPostId) { id in
                 guard let id else { return }
-                withAnimation(OolongMotion.settle) { proxy.scrollTo(id, anchor: .bottom) }
-                scrollToPostId = nil
+                // Scrolling (and clearing the request) synchronously inside
+                // onChange crashes: the scroll moves the list while the update
+                // that set the id is still in flight — build 30 did this and
+                // the app died right after the "已回复" toast. Defer both out
+                // of the update cycle.
+                Task { @MainActor in
+                    withAnimation(OolongMotion.settle) { proxy.scrollTo(id, anchor: .bottom) }
+                    scrollToPostId = nil
+                }
             }
         }
     }
@@ -676,12 +683,18 @@ struct ThreadDetailView: View {
             if expanded[replyTo.id] != nil || settings.subPostStyle != "classic" {
                 await expandFloor(replyTo)
             }
+            // The new sub-post lives under this floor: bring the floor into
+            // view so the reply is actually seen.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            scrollToPostId = replyTo.id
             return
         }
         guard !offline else { return }
         if sortType == 0 {
             await loadLatestFloor()
-            guard result.postId != 0 else { return }
+            // Only scroll to a floor that is actually in the list: scrolling
+            // to a missing id is a no-op at best.
+            guard result.postId != 0, posts.contains(where: { $0.id == result.postId }) else { return }
             // Let the new floor lay out before scrolling to it.
             try? await Task.sleep(nanoseconds: 150_000_000)
             scrollToPostId = result.postId
@@ -697,6 +710,13 @@ struct ThreadDetailView: View {
     /// If the reply opened a new page, hasMore stays true and the next load
     /// picks it up.
     private func loadLatestFloor() async {
+        // A page load already in flight would make loadMore return early and
+        // the new floor never arrive: wait for it to finish first (2s cap,
+        // then proceed anyway).
+        for _ in 0..<20 {
+            if !isLoading { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
         if hasMore {
             await jumpToPage(totalPages)
             if hasMore { await loadMore() }

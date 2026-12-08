@@ -5,6 +5,8 @@ import SwiftUI
 /// c/u/follow/followList for follows, c/u/fans/page for fans.
 struct UserFollowsView: View {
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var router = Router.shared
+    @Environment(\.heroNamespace) private var heroNamespace
     let uid: Int64
     @State private var showingFans: Bool
 
@@ -49,6 +51,7 @@ struct UserFollowsView: View {
                     } label: {
                         HStack(spacing: 12) {
                             AvatarView(url: user.portraitURL, name: user.displayName, size: 40, ring: true)
+                                .modifier(PageHeroAvatar(userId: user.id, namespace: heroNamespace, isSource: true, heroUid: router.heroProfileUid))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(user.displayName)
                                     .font(.subheadline.weight(.semibold))

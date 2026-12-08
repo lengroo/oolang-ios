@@ -115,6 +115,7 @@ struct ForumHomeView: View {
                     ThreadDetailView(thread: thread, forumName: thread.forumName)
                 }
             }
+            .animation(OolongMotion.page, value: clipboardThread != nil)
             .toolbar {
                 // Upstream's GlassTopBar puts its actions in one glass
                 // capsule (actionsInCapsule = true): the sign button and
@@ -253,6 +254,9 @@ struct ForumHomeView: View {
                 if value.isEmpty { refreshRecents() }
             }
         }
+        // Pages slide on upstream's page spring (Motion.page: damping 1, 0.35s),
+        // not the system's ease — the push and the pop both follow it.
+        .animation(OolongMotion.page, value: path)
         .appFontSize()
     }
 
