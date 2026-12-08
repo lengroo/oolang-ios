@@ -116,8 +116,8 @@ final class SearchAPI {
         let name = author.isEmpty ? JSONBody.string(user["user_name"]) : author
         // The response carries the thread's pictures in its media list, the
         // way upstream reads them; a result without them is text only.
-        let pictures: [RichContent] = JSONBody.array(item["media"]).compactMap { raw in
-            guard let entry = raw as? [String: Any], JSONBody.string(entry["type"]) == "pic" else { return nil }
+        let pictures: [RichContent] = JSONBody.array(item["media"]).compactMap { entry in
+            guard JSONBody.string(entry["type"]) == "pic" else { return nil }
             let url = [JSONBody.string(entry["big_pic"]), JSONBody.string(entry["small_pic"]), JSONBody.string(entry["water_pic"])].first { !$0.isEmpty } ?? ""
             guard !url.isEmpty else { return nil }
             return RichContent(type: 0, text: "", link: "", src: url, bigSrc: "", width: 0, height: 0)
