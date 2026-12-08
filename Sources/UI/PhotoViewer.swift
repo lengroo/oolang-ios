@@ -319,13 +319,29 @@ struct PhotoViewer: View {
             if loadSubReplies {
                 extra.append(contentsOf: page.posts.flatMap { $0.subPosts.flatMap { $0.images } })
             }
-            let fresh = extra.filter { content in
+            var fresh: [RichContent] = []
+            var replacements: [(Int, RichContent)] = []
+            for content in extra {
                 let tokens = Self.imageTokens(content)
-                return !tokens.isEmpty && tokens.isDisjoint(with: knownImageTokens)
+                guard !tokens.isEmpty else { continue }
+                if tokens.isDisjoint(with: knownImageTokens) {
+                    fresh.append(content)
+                } else if let i = images.firstIndex(where: { !Self.imageTokens($0).isDisjoint(with: tokens) }) {
+                    // The same picture, from the thread page: it carries the
+                    // real dimensions and the original copy the list's
+                    // abstract lacked, so it replaces the thin copy in place
+                    // — same spot, no reordering — and the picture stops
+                    // being an unscrollable fit image.
+                    replacements.append((i, content))
+                }
             }
             if !fresh.isEmpty {
                 knownImageTokens.formUnion(fresh.flatMap { Self.imageTokens($0) })
                 images.append(contentsOf: fresh)
+            }
+            for (i, content) in replacements {
+                images[i] = content
+                knownImageTokens.formUnion(Self.imageTokens(content))
             }
             if page.page.hasMore, !page.posts.isEmpty {
                 nextReplyPage += 1
@@ -366,7 +382,7 @@ struct PhotoViewer: View {
                         let hi = min(images.count - 1, index + 1)
                         HStack(spacing: 0) {
                             ForEach(lo...hi, id: \.self) { offset in
-                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop, isCurrent: offset == index)
+                                PhotoPage(content: images[offset], zoomed: $zoomed, containerSize: proxy.size, scrollAtTop: $longAtTop, isCurrent: offset == index, dismissDragging: dismissActive)
                                     .frame(width: proxy.size.width, height: proxy.size.height)
                             }
                         }
@@ -490,15 +506,18 @@ struct PhotoViewer: View {
                 let velocityY = (value.predictedEndTranslation.height - t.height) * 4
                 if t.height > 96 || velocityY > 900 {
                     dismissClosing = true
-                    withAnimation(OolongMotion.dismiss) {
+                    // Fast, and it keeps the finger's velocity: a fling flies off,
+                    // a gentle release still settles in ~0.25s. The old 0.3s
+                    // critically damped spring crawled to the end, which read as slow.
+                    withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.85, blendDuration: 0)) {
                         dismissOffset = CGSize(width: t.width, height: height)
                     }
                     Task {
-                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        try? await Task.sleep(nanoseconds: 220_000_000)
                         dismiss()
                     }
                 } else {
-                    withAnimation(OolongMotion.settle) {
+                    withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.9, blendDuration: 0)) {
                         dismissOffset = .zero
                     }
                 }
@@ -579,7 +598,7 @@ struct PhotoViewer: View {
     }
 
     private func save() async {
-        guard let url = current?.imageURL else { return }
+        guard let url = current?.fullImageURL else { return }
         saving = true
         defer { saving = false }
 
@@ -619,6 +638,9 @@ struct PhotoPage: View {
     /// Whether this page is the one showing: only it reports its scroll, so a
     /// neighbour kept alive by the strip never stands in for it.
     let isCurrent: Bool
+    /// Whether a drag-to-close is in progress: the long picture's scroll
+    /// stops while the viewer slides, so its bounce never fights the slide.
+    let dismissDragging: Bool
     /// The picture's real size once loaded, in points: the decoded width and
     /// height are often 0, so without this a long picture looks ordinary and
     /// opens whole-scaled instead of from the top.
@@ -647,7 +669,7 @@ struct PhotoPage: View {
             if isLong {
                 // A long picture is taller than the screen: fit it to the width and let it scroll.
                 ScrollView(.vertical, showsIndicators: true) {
-                    PhotoImage(url: content.imageURL, contentMode: .fit, onLoaded: { image in loadedSize = image.size })
+                    PhotoImage(url: content.fullImageURL, contentMode: .fit, onLoaded: { image in loadedSize = image.size })
                         .frame(maxWidth: .infinity)
                         .background(
                             GeometryReader { proxy in
@@ -659,6 +681,7 @@ struct PhotoPage: View {
                             }
                         )
                 }
+                .scrollDisabled(dismissDragging)
                 .coordinateSpace(name: "photoScroll")
                 .onPreferenceChange(ScrollTopKey.self) { minY in
                     guard isCurrent, let minY else { return }
@@ -670,7 +693,7 @@ struct PhotoPage: View {
                     if value { scrollAtTop = scrollMinY >= -1 }
                 }
             } else {
-                ZoomableImage(url: content.imageURL, zoomed: $zoomed, onLoaded: { image in loadedSize = image.size })
+                ZoomableImage(url: content.fullImageURL, zoomed: $zoomed, onLoaded: { image in loadedSize = image.size })
                     .onAppear { if isCurrent { scrollAtTop = true } }
                     .onChange(of: isCurrent) { value in
                         if value { scrollAtTop = true }

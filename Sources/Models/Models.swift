@@ -108,6 +108,20 @@ struct RichContent: Identifiable, Hashable {
         }
         return nil
     }
+
+    /// The copy the full-screen viewer loads: the untouched upload first,
+    /// then the large copies, then the small ones. imageURL prefers the large
+    /// CDN copy and falls to the small one when it is missing, which leaves a
+    /// long picture stretched full-width from a small copy — blurry, and the
+    /// text unreadable. The viewer shows one picture at a time and can zoom
+    /// it, so it takes the original when the server sent one. Thumbnails
+    /// keep imageURL: they are small, and the small copy is enough there.
+    var fullImageURL: URL? {
+        for raw in [originSrc, bigCdnSrc, bigSrc, cdnSrc, src] where !raw.isEmpty {
+            if let url = URL(string: raw) { return url }
+        }
+        return nil
+    }
 }
 
 /// A forum as a list shows it, from LoginForumInfo / SimpleForum.
