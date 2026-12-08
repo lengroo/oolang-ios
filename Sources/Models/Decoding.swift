@@ -786,7 +786,7 @@ enum PbDecode {
             forumId: Int64(facts["forum_id"] ?? "") ?? 0,
             forumName: facts["forum_name"] ?? "",
             forumAvatar: facts["forum_avatar"] ?? "",
-            lastReplyTime: lastReplyTime,
+            lastReplyTime: Int(lastReplyTime),
             video: video, media: pictures, poll: nil,
             firstPostId: counts?.firstPostId ?? 0,
             hasAgree: counts?.hasAgree ?? false,

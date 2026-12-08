@@ -180,7 +180,7 @@ final class OolongAPI {
         seeLz: Bool,
         sortType: Int,
         lastPostId: Int64
-    ) -> Data {
+    ) -> [UInt8] {
         let device = params.deviceIdentity
         var request = ProtoWriter()
         var data = ProtoWriter()
