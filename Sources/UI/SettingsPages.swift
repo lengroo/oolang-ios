@@ -951,7 +951,8 @@ struct BrowseSettingsView: View {
                 Toggle("吧列表单列显示", isOn: listSingle)
                 Toggle("显示最近浏览的吧", isOn: $settings.homePageShowHistoryForum)
                 Toggle("隐藏「动态」入口", isOn: $settings.hideExplore)
-                Toggle("自动刷新「动态」", isOn: $settings.feedAutoRefresh)
+                Toggle("切换页面时自动刷新", isOn: $settings.feedAutoRefresh)
+                Toggle("滑动切换标签页", isOn: $settings.swipeSwitchesTab)
             } header: {
                 Text("首页")
             }

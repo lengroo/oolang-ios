@@ -42,7 +42,6 @@ struct UserProfileView: View {
     private var isLoading: Bool { loadingTabs.contains(tab) }
     /// A pull-to-refresh is running: the refresh control already spins, so
     /// the skeleton stays off and the old list is not swapped for placeholders.
-    @State private var isPullRefreshing = false
     /// The profile header itself is loading: the header is not drawn from the
     /// tab's post load, so it needs its own flag for its skeleton.
     @State private var isLoadingProfile = false
@@ -86,7 +85,7 @@ struct UserProfileView: View {
 
     var body: some View {
         List {
-            if user == nil && isLoadingProfile && !isPullRefreshing {
+            if user == nil && isLoadingProfile {
                 Section {
                     ProfileHeaderSkeleton()
                 }
@@ -121,7 +120,7 @@ struct UserProfileView: View {
 
             Section {
                 if tab == .forums {
-                    if forums.isEmpty && forumsLoading && !isPullRefreshing {
+                    if forums.isEmpty && forumsLoading {
                         ForEach(0..<4, id: \.self) { _ in ProfileForumSkeletonRow() }
                     } else if forums.isEmpty && !forumsError {
                         EmptyHint(
@@ -142,7 +141,7 @@ struct UserProfileView: View {
                         LoadMoreButton { Task { await loadForums(reset: false) } }
                     }
                 } else {
-                    if currentPosts.isEmpty && isLoading && !isPullRefreshing {
+                    if currentPosts.isEmpty && isLoading {
                         if tab == .posts {
                             ForEach(0..<4, id: \.self) { _ in ProfileReplySkeletonRow() }
                         } else {
@@ -206,9 +205,7 @@ struct UserProfileView: View {
         .navigationTitle(user?.displayName ?? "用户")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            isPullRefreshing = true
             await reload()
-            isPullRefreshing = false
         }
         .task {
             if !didLoad {

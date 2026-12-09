@@ -5,10 +5,11 @@ import SwiftUI
 /// for — same sizes and spacing — so the page does not jump when the data
 /// arrives; the skeleton is simply swapped for the real rows.
 ///
-/// Only for first loads: pull-to-refresh keeps its spinner, and paging keeps
-/// the footer spinner. The call sites gate on that (see isPullRefreshing).
-/// Search is not covered here: SearchView is waiting on the unpushed build 36
-/// changes, so its skeleton comes after build 36 lands.
+/// Shown whenever a page has no content yet and is loading — first open and
+/// pull-to-refresh alike, because reload clears the list before fetching.
+/// Paging keeps the footer spinner instead: old rows stay on screen while
+/// the next page loads. Search is not covered here yet: SearchView still
+/// uses LoadingRow().
 
 /// The skeleton fill: a muted grey that reads as a placeholder on white and
 /// on every dark theme, without borrowing the accent — a placeholder is not

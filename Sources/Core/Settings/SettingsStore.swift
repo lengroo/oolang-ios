@@ -63,8 +63,18 @@ final class SettingsStore: ObservableObject {
     }
 
     var feedAutoRefresh: Bool {
-        get { flag(Keys.feedAutoRefresh, true) }
+        get { flag(Keys.feedAutoRefresh, false) }
         set { set(newValue, Keys.feedAutoRefresh) }
+    }
+
+    /// Whether a horizontal swipe switches main tabs. Off (the default) the
+    /// swipe switches a tab's sub-pages instead — 关注/推荐/热门 on 动态,
+    /// 回复/提到/赞 on 消息 — and only carries on to the next main tab past
+    /// the first or last sub-page. Tabs without sub-pages (首页, 我) still
+    /// swipe between main tabs.
+    var swipeSwitchesTab: Bool {
+        get { flag(Keys.swipeSwitchesTab, false) }
+        set { set(newValue, Keys.swipeSwitchesTab) }
     }
 
     var homePageShowHistoryForum: Bool {
@@ -416,6 +426,7 @@ final class SettingsStore: ObservableObject {
         static let viewerLoadsReplyImages = "viewerLoadsReplyImages"
         static let viewerLoadsSubReplyImages = "viewerLoadsSubReplyImages"
         static let feedAutoRefresh = "feedAutoRefresh"
+        static let swipeSwitchesTab = "swipeSwitchesTab"
         static let homePageShowHistoryForum = "homePageShowHistoryForum"
         static let recordThreadHistory = "recordThreadHistory"
         static let autoSign = "auto_sign"

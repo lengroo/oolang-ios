@@ -18,7 +18,6 @@ struct ThreadDetailView: View {
     @State private var isLoading = false
     /// A pull-to-refresh is running: the refresh control already spins, so
     /// the skeleton stays off and the old floors are not swapped for placeholders.
-    @State private var isPullRefreshing = false
     @State private var errorMessage: String?
     @State private var toast: String?
     @State private var sortType = 0
@@ -229,9 +228,7 @@ struct ThreadDetailView: View {
             }
         }
         .refreshable {
-            isPullRefreshing = true
             await reload()
-            isPullRefreshing = false
         }
         .task {
             if !sortApplied {
@@ -377,7 +374,7 @@ struct ThreadDetailView: View {
                         replyHeaderRow
                     }
 
-                    if posts.isEmpty && isLoading && !isPullRefreshing {
+                    if posts.isEmpty && isLoading {
                         // The first load is a skeleton in the page's shape —
                         // the opening post, the pills, the reply header and
                         // three floors — not a bare spinner, so the page does

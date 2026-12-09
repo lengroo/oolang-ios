@@ -12,15 +12,50 @@ struct MessageView: View {
     var mode: Mode = .replyMe
 
     @State private var selected: Mode = .replyMe
-    @State private var feeds: [FeedResult.Item] = []
-    @State private var agrees: [AgreeMeItem] = []
-    @State private var page = 0
-    @State private var hasMore = true
+    /// The sub-page swipe's translation, owned by this view — the same split
+    /// RootView uses: the live drag offset stays local so a drag only
+    /// re-renders this view.
+    @State private var dragOffset: CGFloat = 0
+    /// The live gesture translation: a @GestureState resets to zero when
+    /// the gesture ends OR is cancelled, which is what catches a swipe the
+    /// list's scroll stole mid-gesture (onEnded never fires for it).
+    @GestureState private var swipeTranslation: CGFloat = 0
+    /// One mode's list state: 回复 and 提到 keep their own feeds and paging,
+    /// 赞 keeps its own agrees, so switching modes shows the cached list
+    /// instead of reloading.
+    private struct ModeCache {
+        var feeds: [FeedResult.Item] = []
+        var agrees: [AgreeMeItem] = []
+        var page = 0
+        var hasMore = true
+        var errorMessage: String? = nil
+    }
+    @State private var caches: [Mode: ModeCache] = [:]
+    /// The live list state, always the current mode's cache: the rest of the
+    /// view reads and writes these names as before, and the cache keeps each
+    /// mode's list apart. The setters are nonmutating because the storage is
+    /// @State, whose own setter is nonmutating too.
+    private var feeds: [FeedResult.Item] {
+        get { caches[selected]?.feeds ?? [] }
+        nonmutating set { caches[selected, default: ModeCache()].feeds = newValue }
+    }
+    private var agrees: [AgreeMeItem] {
+        get { caches[selected]?.agrees ?? [] }
+        nonmutating set { caches[selected, default: ModeCache()].agrees = newValue }
+    }
+    private var page: Int {
+        get { caches[selected]?.page ?? 0 }
+        nonmutating set { caches[selected, default: ModeCache()].page = newValue }
+    }
+    private var hasMore: Bool {
+        get { caches[selected]?.hasMore ?? true }
+        nonmutating set { caches[selected, default: ModeCache()].hasMore = newValue }
+    }
+    private var errorMessage: String? {
+        get { caches[selected]?.errorMessage }
+        nonmutating set { caches[selected, default: ModeCache()].errorMessage = newValue }
+    }
     @State private var isLoading = false
-    /// A pull-to-refresh is running: the refresh control already spins, so
-    /// the skeleton stays off and the old list is not swapped for placeholders.
-    @State private var isPullRefreshing = false
-    @State private var errorMessage: String?
     @State private var selectedThread: ThreadSummary?
     @State private var path = NavigationPath()
 
@@ -75,7 +110,7 @@ struct MessageView: View {
                     }
                 }
 
-                if isLoading && feeds.isEmpty && agrees.isEmpty && !isPullRefreshing {
+                if isLoading && feeds.isEmpty && agrees.isEmpty {
                     ForEach(0..<5, id: \.self) { _ in
                         MessageSkeletonRow(overlapAvatars: selected == .agreeMe, showsContentText: selected != .agreeMe)
                     }
@@ -141,17 +176,28 @@ struct MessageView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
+            .offset(x: dragOffset)
             .onAppear { selected = mode }
             .task { await reload() }
             // The floating bar only shows on a tab page: report how deep
             // this tab's stack is, so RootView can slide the bar away.
             .onChange(of: path) { _ in router.tabDepths[2] = path.count }
             .onAppear { router.tabDepths[2] = path.count }
-            .onChange(of: selected) { _ in Task { await reload() } }
+            .onChange(of: selected) { _ in Task { await loadModeIfNeeded() } }
+            // A mode switch that lands while another mode's load is still in
+            // flight cannot reload yet (reload bails while isLoading), and
+            // nothing would retry it — the new mode would sit empty. When a
+            // load finishes and the current mode still has nothing, load it.
+            // The guards stop this from looping: a completed load either
+            // filled the mode, ended the list (hasMore false), or failed
+            // (errorMessage set).
+            .onChange(of: isLoading) { loading in
+                if !loading, feeds.isEmpty, agrees.isEmpty, errorMessage == nil, hasMore {
+                    Task { await reload() }
+                }
+            }
             .refreshable {
-                isPullRefreshing = true
                 await reload()
-                isPullRefreshing = false
             }
             .navigationDestination(isPresented: Binding(get: { selectedThread != nil }, set: { if !$0 { selectedThread = nil } })) {
                 if let thread = selectedThread {
@@ -164,6 +210,125 @@ struct MessageView: View {
         // not the system's ease — the push and the pop both follow it.
         .animation(OolongMotion.page, value: path)
         .appFontSize()
+        // The sub-page swipe lives on the stack, not on the list, for the
+        // same reason RootView's swipe lives on the pager: a gesture on the
+        // list is starved by the scroll view, which delays touches to its
+        // content until it decides the touch is not a vertical scroll.
+        .simultaneousGesture(modeSwipe)
+        .onChange(of: swipeTranslation) { value in
+            // The gesture state reset to zero: the swipe ended or was
+            // cancelled. If onEnded already settled it, the offset is
+            // already zero and there is nothing to do. If the offset is
+            // still non-zero, onEnded never ran — spring the content back
+            // instead of leaving it stranded mid-offset.
+            guard value == 0, dragOffset != 0 else { return }
+            snapBack()
+        }
+    }
+
+    /// Loads the current mode when it has nothing to show yet, or always
+    /// when the auto-refresh setting is on. Switching modes never throws
+    /// away another mode's list: each mode keeps its own cache, so a mode
+    /// with data just shows it.
+    private func loadModeIfNeeded() async {
+        if settings.feedAutoRefresh { await reload(); return }
+        if feeds.isEmpty && agrees.isEmpty { await reload() }
+    }
+
+    /// Whether this tab is on its root page: only then does a swipe switch
+    /// modes. A pushed page owns the swipe — it must pop back, not switch
+    /// pages — so this gate belongs on both ends of the gesture, the same
+    /// rule RootView uses for its tab swipe.
+    private var isAtTabRoot: Bool { path.isEmpty && router.openPushes.isEmpty }
+
+    /// One page wide: the swipe never moves a mode past its neighbour.
+    private var pageWidth: CGFloat { UIScreen.main.bounds.width }
+
+    /// Spring the content back to the current mode: the swipe did not commit.
+    private func snapBack() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
+            dragOffset = 0
+        }
+    }
+
+    /// Swipes between the three modes, the way RootView's swipe moves
+    /// between main tabs: same minimum distance, direction latch,
+    /// predicted-end commit and springs. Only on the tab's root page. At
+    /// the first or last mode the swipe carries on to the next main tab
+    /// instead of stopping. When the "滑动切换标签页" setting is on, this
+    /// gesture stands down and the pager owns the swipe again.
+    private var modeSwipe: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($swipeTranslation) { value, state, _ in
+                state = value.translation.width
+            }
+            .onChanged { value in
+                guard !settings.swipeSwitchesTab, isAtTabRoot else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // The swipe locks to horizontal once it starts: before it
+                // starts, the drag must be more horizontal than vertical,
+                // or the list keeps the touch for its scroll; after it
+                // starts, the content keeps following the finger even if
+                // the finger drifts diagonally.
+                let dragging = dragOffset != 0
+                guard dragging || abs(dx) > abs(dy) else { return }
+                let modes = Mode.allCases
+                guard let current = modes.firstIndex(of: selected) else { return }
+                let targetIndex = dx < 0 ? current + 1 : current - 1
+                guard targetIndex >= 0, targetIndex < modes.count else {
+                    // Past the first or last mode: resist a little and
+                    // spring back, instead of moving nowhere at all.
+                    dragOffset = dx * 0.2
+                    return
+                }
+                dragOffset = max(-pageWidth, min(pageWidth, dx))
+            }
+            .onEnded { value in
+                guard !settings.swipeSwitchesTab, isAtTabRoot else {
+                    snapBack()
+                    return
+                }
+                // A fling commits on its predicted end, not just on how far
+                // the finger travelled: a quick flick over a short distance
+                // still moves to the next mode, the way upstream's pager does.
+                let predictedDx = value.predictedEndTranslation.width
+                let predictedDy = value.predictedEndTranslation.height
+                guard abs(predictedDx) > 60, abs(predictedDx) > abs(predictedDy) else {
+                    // Not far enough, or not horizontal: snap back.
+                    snapBack()
+                    return
+                }
+                let modes = Mode.allCases
+                guard let current = modes.firstIndex(of: selected) else {
+                    snapBack()
+                    return
+                }
+                let targetIndex = predictedDx < 0 ? current + 1 : current - 1
+                if targetIndex < 0 {
+                    // Past 回复: carry on to 动态 (or 首页 when 动态 is hidden).
+                    withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                        router.selectedTab = settings.hideExplore ? 0 : 1
+                        dragOffset = 0
+                    }
+                    return
+                }
+                if targetIndex >= modes.count {
+                    // Past 赞: carry on to 我.
+                    withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                        router.selectedTab = 3
+                        dragOffset = 0
+                    }
+                    return
+                }
+                // Commit: flip the mode and reset the offset in the same
+                // transaction, so the spring carries the content from where
+                // the finger left it to its settled place.
+                withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                    selected = modes[targetIndex]
+                    dragOffset = 0
+                }
+            }
     }
 
     // MARK: - Rows
@@ -279,6 +444,11 @@ struct MessageView: View {
 
     private func loadMore() async {
         guard !isLoading, hasMore else { return }
+        // The mode this load is for: if the user swiped away while it was in
+        // flight, its results belong to the old mode, not the one showing now
+        // — drop them instead of appending another mode's rows here. The
+        // isLoading safety net then loads the mode that is actually showing.
+        let loadMode = selected
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -287,12 +457,14 @@ struct MessageView: View {
             switch selected {
             case .replyMe:
                 let result = try await FormAPI.shared.replyMe(page: next)
+                guard loadMode == selected else { return }
                 let fresh = result.items.filter { item in !feeds.contains { $0.id == item.id } }
                 feeds.append(contentsOf: fresh)
                 hasMore = result.hasMore && !fresh.isEmpty
                 page = next
             case .atMe:
                 let result = try await FormAPI.shared.atMe(page: next)
+                guard loadMode == selected else { return }
                 let fresh = result.items.filter { item in !feeds.contains { $0.id == item.id } }
                 feeds.append(contentsOf: fresh)
                 hasMore = result.hasMore && !fresh.isEmpty
@@ -303,6 +475,7 @@ struct MessageView: View {
                 // the list, so take the last item that actually has one, and drop any overlap.
                 let last = agrees.reversed().compactMap { $0.thread?.id }.first ?? 0
                 let result = try await ProtobufAPI.shared.agreeMe(after: last)
+                guard loadMode == selected else { return }
                 let fresh = result.items.filter { item in !agrees.contains { $0.id == item.id } }
                 agrees.append(contentsOf: fresh)
                 hasMore = result.hasMore && !fresh.isEmpty

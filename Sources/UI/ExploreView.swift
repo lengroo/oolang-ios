@@ -41,28 +41,76 @@ struct ExploreView: View {
     @ObservedObject private var router = Router.shared
     @State private var tab: Tab = .recommend
     @State private var path = NavigationPath()
-    @State private var threads: [ThreadSummary] = []
-    @State private var topics: [HotTopic] = []
-    @State private var page = 0
-    @State private var pageTag = ""
-    @State private var lastRequestUnix: Int64 = 0
+    /// The sub-page swipe's translation, owned by this view — the same split
+    /// RootView uses: the live drag offset stays local so a drag only
+    /// re-renders this view.
+    @State private var dragOffset: CGFloat = 0
+    /// The live gesture translation: a @GestureState resets to zero when
+    /// the gesture ends OR is cancelled, which is what catches a swipe the
+    /// list's scroll stole mid-gesture (onEnded never fires for it).
+    @GestureState private var swipeTranslation: CGFloat = 0
+    /// One tab's list state: each of 关注/推荐/热门 keeps its own threads,
+    /// paging and error, so switching tabs shows the cached list instead of
+    /// reloading. The hot tab's threads and topics are its own list, not the
+    /// feed's — they never mix.
+    private struct TabCache {
+        var threads: [ThreadSummary] = []
+        var topics: [HotTopic] = []
+        var page = 0
+        var pageTag = ""
+        var lastRequestUnix: Int64 = 0
+        var hasMore = true
+        /// The first thread of the recommend list before its last refresh: the
+        /// "seen here" mark goes in front of it when newer threads pushed it down.
+        var seenFrom: Int64? = nil
+        var errorMessage: String? = nil
+    }
+    @State private var caches: [Tab: TabCache] = [:]
+    /// The live list state, always the current tab's cache: the rest of the
+    /// view reads and writes these names as before, and the cache keeps each
+    /// tab's list apart. The setters are nonmutating because the storage is
+    /// @State, whose own setter is nonmutating too.
+    private var threads: [ThreadSummary] {
+        get { caches[tab]?.threads ?? [] }
+        nonmutating set { caches[tab, default: TabCache()].threads = newValue }
+    }
+    private var topics: [HotTopic] {
+        get { caches[tab]?.topics ?? [] }
+        nonmutating set { caches[tab, default: TabCache()].topics = newValue }
+    }
+    private var page: Int {
+        get { caches[tab]?.page ?? 0 }
+        nonmutating set { caches[tab, default: TabCache()].page = newValue }
+    }
+    private var pageTag: String {
+        get { caches[tab]?.pageTag ?? "" }
+        nonmutating set { caches[tab, default: TabCache()].pageTag = newValue }
+    }
+    private var lastRequestUnix: Int64 {
+        get { caches[tab]?.lastRequestUnix ?? 0 }
+        nonmutating set { caches[tab, default: TabCache()].lastRequestUnix = newValue }
+    }
+    private var hasMore: Bool {
+        get { caches[tab]?.hasMore ?? true }
+        nonmutating set { caches[tab, default: TabCache()].hasMore = newValue }
+    }
+    private var seenFrom: Int64? {
+        get { caches[tab]?.seenFrom }
+        nonmutating set { caches[tab, default: TabCache()].seenFrom = newValue }
+    }
+    private var errorMessage: String? {
+        get { caches[tab]?.errorMessage }
+        nonmutating set { caches[tab, default: TabCache()].errorMessage = newValue }
+    }
     @State private var isLoading = false
-    /// A pull-to-refresh is running: the refresh control already spins, so
-    /// the skeleton stays off and the old list is not swapped for placeholders.
-    @State private var isPullRefreshing = false
-    @State private var errorMessage: String?
     @State private var viewerRequest: ViewerRequest?
     /// A video tapped open from a feed row, with the thread's title for the player.
     @State private var playingVideo: PlayingFeedVideo?
     @State private var toast: String?
     @State private var dislikedThreadIds: Set<Int64> = []
     @ObservedObject private var blockedForums = BlockedForumsStore.shared
-    @State private var hasMore = true
     @State private var hotRankSort: HotRankSort = .views
     @State private var hotRankExpanded = false
-    /// The first thread of the recommend list before its last refresh: the
-    /// "seen here" mark goes in front of it when newer threads pushed it down.
-    @State private var seenFrom: Int64?
     /// What the forum ranking goes by, the ranking itself, and whether a fetch
     /// is in flight.
     @State private var forumMeasure: ForumMeasure = .followed
@@ -193,7 +241,7 @@ struct ExploreView: View {
                 } else if tab == .hot {
                     hotPage
                 } else {
-                    if threads.isEmpty && isLoading && !isPullRefreshing {
+                    if threads.isEmpty && isLoading {
                         ForEach(0..<5, id: \.self) { _ in
                             FeedThreadSkeleton(verticalPadding: 8)
                                 .listRowInsets(EdgeInsets(top: 8, leading: OolongTheme.padding, bottom: 8, trailing: OolongTheme.padding))
@@ -225,10 +273,9 @@ struct ExploreView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(OolongTheme.background)
+            .offset(x: dragOffset)
             .refreshable {
-                isPullRefreshing = true
                 await reload(showRefreshToast: true)
-                isPullRefreshing = false
             }
             // The first open always loads: the refresh setting only decides whether
             // coming back to this tab reloads it, never whether it loads at all.
@@ -239,19 +286,32 @@ struct ExploreView: View {
             // this tab's stack is, so RootView can slide the bar away.
             .onChange(of: path) { _ in router.tabDepths[1] = path.count }
             .onAppear { router.tabDepths[1] = path.count }
-            .onChange(of: tab) { _ in Task { await reload() } }
+            .onChange(of: tab) { _ in Task { await loadTabIfNeeded() } }
             // Signing in while sitting on the 关注 tab loads it: the load is
             // skipped while signed out, so nothing would appear otherwise.
             .onChange(of: account.isSignedIn) { signedIn in
                 if signedIn && tab == .following { Task { await reload() } }
             }
             .onChange(of: router.selectedTab) { value in
-                if value == 1, !threads.isEmpty, settings.feedAutoRefresh {
-                    Task { await reload() }
+                if value == 1 {
+                    Task { await loadTabIfNeeded() }
                 }
             }
             .onChange(of: router.reselectCount) { _ in
                 if router.reselectedTab == 1 {
+                    Task { await reload() }
+                }
+            }
+            // A tab switch that lands while another tab's load is still in
+            // flight cannot reload yet (reload bails while isLoading), and
+            // nothing would retry it — the new tab would sit empty. When a
+            // load finishes and the current tab still has nothing, load it.
+            // The guards stop this from looping: a completed load either
+            // filled the tab, ended the list (hasMore false), or failed
+            // (errorMessage set); the signed-out 关注 tab never loads.
+            .onChange(of: isLoading) { loading in
+                if !loading, threads.isEmpty, topics.isEmpty, errorMessage == nil, hasMore,
+                   !(tab == .following && !account.isSignedIn) {
                     Task { await reload() }
                 }
             }
@@ -273,6 +333,150 @@ struct ExploreView: View {
         // not the system's ease — the push and the pop both follow it.
         .animation(OolongMotion.page, value: path)
         .appFontSize()
+        // The sub-page swipe lives on the stack, not on the list, for the
+        // same reason RootView's swipe lives on the pager: a gesture on the
+        // list is starved by the scroll view, which delays touches to its
+        // content until it decides the touch is not a vertical scroll.
+        .simultaneousGesture(subpageSwipe)
+        .onChange(of: swipeTranslation) { value in
+            // The gesture state reset to zero: the swipe ended or was
+            // cancelled. If onEnded already settled it, the offset is
+            // already zero and there is nothing to do. If the offset is
+            // still non-zero, onEnded never ran — spring the content back
+            // instead of leaving it stranded mid-offset.
+            guard value == 0, dragOffset != 0 else { return }
+            snapBack()
+        }
+    }
+
+    /// Loads the current tab when it has nothing to show yet, or always
+    /// when the auto-refresh setting is on. Switching tabs never throws
+    /// away another tab's list: each tab keeps its own cache, so a tab with
+    /// data just shows it.
+    private func loadTabIfNeeded() async {
+        if settings.feedAutoRefresh { await reload(); return }
+        if threads.isEmpty && topics.isEmpty { await reload() }
+    }
+
+    /// Whether this tab is on its root page: only then does a swipe switch
+    /// sub-pages. A pushed page owns the swipe — it must pop back, not
+    /// switch pages — so this gate belongs on both ends of the gesture,
+    /// the same rule RootView uses for its tab swipe.
+    private var isAtTabRoot: Bool { path.isEmpty && router.openPushes.isEmpty }
+
+    /// One page wide: the swipe never moves a sub-page past its neighbour.
+    private var pageWidth: CGFloat { UIScreen.main.bounds.width }
+
+    /// Spring the content back to the current sub-page: the swipe did not commit.
+    private func snapBack() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
+            dragOffset = 0
+        }
+    }
+
+    /// Swipes between the three sub-pages, the way RootView's swipe moves
+    /// between main tabs: same minimum distance, direction latch,
+    /// predicted-end commit and springs. Only on the tab's root page. At
+    /// the first or last sub-page the swipe carries on to the next main
+    /// tab instead of stopping. When the "滑动切换标签页" setting is on,
+    /// this gesture stands down and the pager owns the swipe again.
+    private var subpageSwipe: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($swipeTranslation) { value, state, _ in
+                state = value.translation.width
+            }
+            .onChanged { value in
+                guard !settings.swipeSwitchesTab, isAtTabRoot else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // The swipe locks to horizontal once it starts: before it
+                // starts, the drag must be more horizontal than vertical,
+                // or the list keeps the touch for its scroll; after it
+                // starts, the content keeps following the finger even if
+                // the finger drifts diagonally.
+                let dragging = dragOffset != 0
+                guard dragging || abs(dx) > abs(dy) else { return }
+                let tabs = Tab.allCases
+                guard let current = tabs.firstIndex(of: tab) else { return }
+                let targetIndex = dx < 0 ? current + 1 : current - 1
+                guard targetIndex >= 0, targetIndex < tabs.count else {
+                    // Past the first or last sub-page: resist a little and
+                    // spring back, instead of moving nowhere at all.
+                    dragOffset = dx * 0.2
+                    return
+                }
+                dragOffset = max(-pageWidth, min(pageWidth, dx))
+            }
+            .onEnded { value in
+                guard !settings.swipeSwitchesTab, isAtTabRoot else {
+                    snapBack()
+                    return
+                }
+                // A fling commits on its predicted end, not just on how far
+                // the finger travelled: a quick flick over a short distance
+                // still moves to the next sub-page, the way upstream's pager does.
+                let predictedDx = value.predictedEndTranslation.width
+                let predictedDy = value.predictedEndTranslation.height
+                guard abs(predictedDx) > 60, abs(predictedDx) > abs(predictedDy) else {
+                    // Not far enough, or not horizontal: snap back.
+                    snapBack()
+                    return
+                }
+                let tabs = Tab.allCases
+                guard let current = tabs.firstIndex(of: tab) else {
+                    snapBack()
+                    return
+                }
+                let targetIndex = predictedDx < 0 ? current + 1 : current - 1
+                if targetIndex < 0 {
+                    // Past 关注: carry on to 首页.
+                    withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                        router.selectedTab = 0
+                        dragOffset = 0
+                    }
+                    return
+                }
+                if targetIndex >= tabs.count {
+                    // Past 热门: carry on to 消息.
+                    withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                        router.selectedTab = 2
+                        dragOffset = 0
+                    }
+                    return
+                }
+                // Commit: flip the sub-page and reset the offset in the same
+                // transaction, so the spring carries the content from where
+                // the finger left it to its settled place.
+                withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.9, blendDuration: 0)) {
+                    tab = tabs[targetIndex]
+                    dragOffset = 0
+                }
+            }
+    }
+
+    /// Drops a thread from every tab's cache, not just the one showing it:
+    /// a dislike on 推荐 must not leave the same thread sitting in 关注's
+    /// cached list.
+    private func removeThreadFromAllTabs(_ id: Int64) {
+        // The keys are snapshotted first: updating a dictionary's values
+        // while iterating its live keys traps.
+        for key in Array(caches.keys) {
+            caches[key, default: TabCache()].threads.removeAll { $0.id == id }
+        }
+    }
+
+    /// Drops a whole forum's threads from every tab's cache, with the same
+    /// match a single tab used to use: by forum id, or by forum name when
+    /// the id is unknown.
+    private func removeForumFromAllTabs(id: Int64, name: String) {
+        // The keys are snapshotted first: updating a dictionary's values
+        // while iterating its live keys traps.
+        for key in Array(caches.keys) {
+            caches[key, default: TabCache()].threads.removeAll {
+                (id != 0 && $0.forumId == id)
+                    || (!$0.forumName.isEmpty && $0.forumName == name)
+            }
+        }
     }
 
     // MARK: - 热门 rankings
@@ -281,7 +485,7 @@ struct ExploreView: View {
     /// then the hot threads ranked by views or likes, then the ranked forums.
     @ViewBuilder
     private var hotPage: some View {
-        if threads.isEmpty && topics.isEmpty && isLoading && !isPullRefreshing {
+        if threads.isEmpty && topics.isEmpty && isLoading {
             Section {
                 ForEach(0..<5, id: \.self) { _ in HotRankSkeletonRow() }
             } header: {
@@ -529,6 +733,11 @@ struct ExploreView: View {
         // The thread tabs stop when the server says so; the hot page is one list.
         guard tab != .hot || threads.isEmpty else { return }
         guard hasMore else { return }
+        // The tab this load is for: if the user swiped away while it was in
+        // flight, its results belong to the old tab, not the one showing now
+        // — drop them instead of appending another tab's threads here. The
+        // isLoading safety net then loads the tab that is actually showing.
+        let loadTab = tab
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -536,6 +745,7 @@ struct ExploreView: View {
             switch tab {
             case .recommend:
                 let result = try await ProtobufAPI.shared.personalized(refresh: page == 0, page: page + 1)
+                guard loadTab == tab else { return }
                 let fresh = result.threads.filter { thread in
                     !threads.contains { $0.id == thread.id }
                         && !dislikedThreadIds.contains(thread.id)
@@ -555,6 +765,7 @@ struct ExploreView: View {
             case .following:
                 guard account.isSignedIn else { return }
                 let result = try await ProtobufAPI.shared.userLike(pageTag: pageTag, lastRequestUnix: lastRequestUnix)
+                guard loadTab == tab else { return }
                 let fresh = result.threads.filter { thread in
                     !threads.contains { $0.id == thread.id }
                         && !blockedForums.isBlocked(thread)
@@ -568,6 +779,7 @@ struct ExploreView: View {
                 page += 1
             case .hot:
                 let result = try await ProtobufAPI.shared.hotThreads(tabCode: "all")
+                guard loadTab == tab else { return }
                 threads = result.threads.filter { thread in
                     !dislikedThreadIds.contains(thread.id)
                         && !blockedForums.isBlocked(thread)
@@ -686,14 +898,11 @@ struct ExploreView: View {
         // land; the local block stands.
         if reasonId == 7 {
             blockedForums.block(id: thread.forumId, name: thread.forumName)
-            threads.removeAll {
-                (thread.forumId != 0 && $0.forumId == thread.forumId)
-                    || (!$0.forumName.isEmpty && $0.forumName == thread.forumName)
-            }
+            removeForumFromAllTabs(id: thread.forumId, name: thread.forumName)
             showToast("已屏蔽这个吧")
         } else {
             dislikedThreadIds.insert(thread.id)
-            threads.removeAll { $0.id == thread.id }
+            removeThreadFromAllTabs(thread.id)
             showToast("已减少此类推荐")
         }
         let clickTime = Int64(Date().timeIntervalSince1970 * 1000)

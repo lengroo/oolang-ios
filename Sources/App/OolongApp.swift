@@ -141,6 +141,11 @@ struct RootView: View {
                 // the system's back gesture. The depth rule is the same one
                 // that hides the floating bar.
                 guard isAtTabRoot else { return }
+                // The sub-page swipe owns the gesture on tabs that have
+                // sub-pages (动态, 消息) while the "滑动切换标签页" setting
+                // is off: without this, one swipe would switch both the
+                // sub-page and the main tab.
+                guard settings.swipeSwitchesTab || (router.selectedTab != 1 && router.selectedTab != 2) else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 // The swipe locks to horizontal once it starts: before it
@@ -163,6 +168,10 @@ struct RootView: View {
             .onEnded { value in
                 // A pushed page owns the swipe: it must pop, not switch tabs.
                 guard isAtTabRoot else {
+                    snapBack()
+                    return
+                }
+                guard settings.swipeSwitchesTab || (router.selectedTab != 1 && router.selectedTab != 2) else {
                     snapBack()
                     return
                 }
