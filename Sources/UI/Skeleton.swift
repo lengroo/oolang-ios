@@ -8,8 +8,8 @@ import SwiftUI
 /// Shown whenever a page has no content yet and is loading — first open and
 /// pull-to-refresh alike, because reload clears the list before fetching.
 /// Paging keeps the footer spinner instead: old rows stay on screen while
-/// the next page loads. Search is not covered here yet: SearchView still
-/// uses LoadingRow().
+/// the next page loads. Search is covered too: its three kinds each have
+/// their own row below; its paging footer keeps LoadingRow().
 
 /// The skeleton fill: a muted grey that reads as a placeholder on white and
 /// on every dark theme, without borrowing the accent — a placeholder is not
@@ -401,6 +401,76 @@ struct MessageSkeletonRow: View {
             .background(OolongTheme.inset, in: RoundedRectangle(cornerRadius: OolongTheme.smallRadius, style: .continuous))
         }
         .padding(.vertical, 12)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One search thread hit as placeholders, laid out like SearchView's
+/// searchThreadRow: a semibold title in two lines, two content lines, a
+/// three-square picture grid, and the meta row (forum chip, author, reply
+/// count, time). Same approximation as the feed row: a single-image hit
+/// shows one full-width picture, the skeleton draws three squares.
+struct SearchThreadSkeletonRow: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            SkeletonBar(height: 16)
+            SkeletonBar(width: 200, height: 16)
+            SkeletonBar(height: 15)
+            SkeletonBar(width: 180, height: 15)
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { _ in
+                    SkeletonBar(cornerRadius: OolongTheme.smallRadius)
+                        .aspectRatio(1, contentMode: .fit)
+                }
+            }
+            .padding(.top, 2)
+            HStack(spacing: 8) {
+                SkeletonBar(width: 56, height: 22, cornerRadius: 11)
+                SkeletonBar(width: 48, height: 12)
+                SkeletonBar(width: 40, height: 12)
+                Spacer()
+                SkeletonBar(width: 56, height: 12)
+            }
+            .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One search forum hit as placeholders, laid out like SearchView's forum
+/// row: a 44pt round avatar with a name line, a slogan line, and a follower
+/// count line beside it.
+struct SearchForumSkeletonRow: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            SkeletonBar(width: 44, height: 44, circle: true)
+            VStack(alignment: .leading, spacing: 3) {
+                SkeletonBar(width: 120, height: 15)
+                SkeletonBar(width: 180, height: 12)
+                SkeletonBar(width: 90, height: 12)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One search user hit as placeholders, laid out like SearchView's user
+/// row: a 44pt round avatar with a name line and two intro lines beside it.
+struct SearchUserSkeletonRow: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            SkeletonBar(width: 44, height: 44, circle: true)
+            VStack(alignment: .leading, spacing: 3) {
+                SkeletonBar(width: 110, height: 15)
+                SkeletonBar(height: 12)
+                SkeletonBar(width: 170, height: 12)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
         .accessibilityHidden(true)
     }
 }

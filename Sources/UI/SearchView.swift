@@ -190,7 +190,9 @@ struct SearchView: View {
         switch kind {
         case .thread:
             if threads.isEmpty && isLoading {
-                LoadingRow()
+                ForEach(0..<5, id: \.self) { _ in
+                    SearchThreadSkeletonRow()
+                }
             } else if threads.isEmpty && errorMessage == nil {
                 EmptyHint(title: "没有找到相关帖子", systemImage: "text.bubble", detail: nil)
                     .listRowSeparator(.hidden)
@@ -206,7 +208,9 @@ struct SearchView: View {
 
         case .forum:
             if forums.isEmpty && isLoading {
-                LoadingRow()
+                ForEach(0..<5, id: \.self) { _ in
+                    SearchForumSkeletonRow()
+                }
             } else if forums.isEmpty && errorMessage == nil {
                 EmptyHint(title: "没有找到这个吧", systemImage: "square.grid.2x2", detail: nil)
                     .listRowSeparator(.hidden)
@@ -238,7 +242,9 @@ struct SearchView: View {
 
         case .user:
             if users.isEmpty && isLoading {
-                LoadingRow()
+                ForEach(0..<5, id: \.self) { _ in
+                    SearchUserSkeletonRow()
+                }
             } else if users.isEmpty && errorMessage == nil {
                 EmptyHint(title: "没有找到这个用户", systemImage: "person", detail: nil)
                     .listRowSeparator(.hidden)
