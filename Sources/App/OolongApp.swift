@@ -239,10 +239,13 @@ struct RootView: View {
                         .allowsHitTesting(tab == 3)
                 }
             }
-            // No animation modifier here: a tab change animates at its source
-            // (the pill tap slides with a 0.25s ease, the swipe commit settles
-            // with the finger's velocity in swipeGesture). A value-based
-            // animation here would fight the swipe's spring on every commit.
+            // No animation modifier here: a tab change animates only at its
+            // source — the swipe commit settles with the finger's velocity
+            // in swipeGesture (and the sub-page fall-throughs carry their
+            // own spring). A tap switches the pages instantly; only the
+            // indicator glides, on its quicker spring (see the capsule
+            // below). A value-based animation here would fight the swipe's
+            // spring on every commit, and would put the tap's slide back.
             // The pill floats over the content, so the lists need room at the
             // bottom or their last row would slide underneath it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -279,12 +282,14 @@ struct RootView: View {
                 .padding(4)
                 .background {
                     // Upstream's FloatingNavBar selection indicator: a 12%
-                    // emphasis capsule behind the selected tab. It glides
-                    // between tabs on the snap spring and follows the finger
-                    // while the pages are swiped (indicatorPlace is the lens
-                    // value); the pill's own layout never animates, only this
-                    // capsule moves. Clamped to the end tabs so it never pokes
-                    // out of the pill when a swipe resists past an end.
+                    // emphasis capsule behind the selected tab. It follows
+                    // the finger while the pages are swiped (indicatorPlace
+                    // is the lens value) and settles on the swipe's spring;
+                    // on a tap it glides to the new tab on the quicker
+                    // glide spring while the pages switch instantly. The
+                    // pill's own layout never animates, only this capsule
+                    // moves. Clamped to the end tabs so it never pokes out
+                    // of the pill when a swipe resists past an end.
                     GeometryReader { geo in
                         let width = geo.size.width
                         let count = CGFloat(max(tabs.count, 1))
@@ -294,7 +299,7 @@ struct RootView: View {
                             .fill(OolongTheme.emphasis.opacity(0.12))
                             .frame(width: buttonWidth, height: 56)
                             .offset(x: 4 + place * (buttonWidth + 2), y: 4)
-                            .animation(OolongMotion.snap, value: router.selectedTab)
+                            .animation(OolongMotion.glide, value: router.selectedTab)
                     }
                 }
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 100, style: .continuous))
@@ -389,10 +394,12 @@ struct RootView: View {
                 router.reselectedTab = item.index
                 router.reselectCount += 1
             } else {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    tab = item.index
-                    router.selectedTab = item.index
-                }
+                // A tap switches the pages straight to the tab, with no
+                // animation; the indicator still glides over, on its
+                // quicker spring. Swiping still animates (its commit
+                // settles on the interactive spring in swipeGesture).
+                tab = item.index
+                router.selectedTab = item.index
             }
         } label: {
             VStack(spacing: 2) {

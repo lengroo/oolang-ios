@@ -7,6 +7,8 @@ import SwiftUI
 ///   press    1.00 / 0.20s  pressing down: quick, no bounce
 ///   release  0.90 / 0.35s  letting go: slower than pressing
 ///   snap     0.82 / 0.35s  indicators, switches, segmented controls, small moves
+///   glide    0.85 / 0.22s  the tab pill's indicator gliding to the new tab:
+///                          quicker than snap, same feel
 ///   morph    0.85 / 0.40s  a control growing into a menu, panel or dialog
 ///   page     1.00 / 0.35s  pages sliding in and out
 ///   pop      0.55 / 0.35s  something turning on with a little bounce (a like's heart
@@ -33,6 +35,8 @@ enum OolongMotion {
     static var release: Animation { spring(response: 0.35, damping: 0.9) }
     /// Indicators, switches, segmented controls, small moves.
     static var snap: Animation { spring(response: 0.35, damping: 0.82) }
+    /// The tab pill's indicator gliding to the new tab: quicker than snap.
+    static var glide: Animation { spring(response: 0.22, damping: 0.85) }
     /// A control growing into a menu, panel or dialog.
     static var morph: Animation { spring(response: 0.4, damping: 0.85) }
     /// Pages sliding in and out.
